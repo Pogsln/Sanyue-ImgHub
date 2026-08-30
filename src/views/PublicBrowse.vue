@@ -1453,7 +1453,6 @@ html.dark .search-box:hover {
 
 @media (min-width: 1200px) {
   .gallery-container {
-    max-width: 1400px;
     margin: 0 auto;
     padding: 24px;
   }
@@ -1758,7 +1757,7 @@ html.dark .search-box:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 60px 80px;
+  padding: 0px;
   box-sizing: border-box;
   overflow: hidden;
 }
