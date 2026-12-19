@@ -1,37 +1,72 @@
 <template>
     <div class="container">
-        <el-container>
-            <el-header>
-            <div class="header-content admin-header-content">
-                <DashboardTabs activeTab="dashboard"></DashboardTabs>
-                <div class="search-area">
-                    <div class="search-card">
-                        <el-input v-model="tempSearch" size="small" :placeholder="$t('dashboard.searchPlaceholder')" @keyup.enter="handleSearch">
-                            <template #suffix>
-                                <font-awesome-icon icon="search" class="search-icon" @click="handleSearch"/>
-                            </template>
-                        </el-input>
+        <el-container direction="vertical">
+            <AdminHeader active-tab="dashboard" show-link-format @link-format="showUrlDialog = true">
+                <template #search>
+                    <div class="search-area">
+                        <div class="search-card" :class="{ 'is-settings-open': searchSettingsOpen }">
+                            <el-input ref="searchInput" v-model="tempSearch" size="small" :placeholder="$t('dashboard.searchPlaceholder')" @keyup.enter="handleSearch">
+                                <template #suffix>
+                                    <el-tooltip
+                                        ref="searchSettingsPopup"
+                                        :trigger="isMobileViewport() ? [] : 'hover'"
+                                        placement="bottom-start"
+                                        effect="light"
+                                        popper-class="el-dropdown__popper search-settings-popper"
+                                        :popper-style="{ padding: '0' }"
+                                        :focus-on-target="false"
+                                        :focus-on-show="false"
+                                        persistent
+                                        :show-after="150"
+                                        :hide-after="150"
+                                        @before-show="searchSettingsOpen = true"
+                                        @hide="searchSettingsOpen = false"
+                                    >
+                                        <template #default>
+                                            <button
+                                                type="button"
+                                                class="search-icon-trigger"
+                                                :aria-label="$t('dashboard.searchPlaceholder')"
+                                                @mousedown.prevent
+                                                @pointerdown="handleSearchIconPointerDown"
+                                                @pointermove="handleSearchIconPointerMove"
+                                                @pointerup="cancelSearchIconPress"
+                                                @pointercancel="cancelSearchIconPress"
+                                                @pointerleave="cancelSearchIconPress"
+                                                @contextmenu.prevent
+                                                @click="handleSearchIconClick"
+                                            >
+                                                <font-awesome-icon icon="search" class="search-icon" />
+                                            </button>
+                                        </template>
+                                        <template #content>
+                                            <div class="el-dropdown-menu modern-dropdown-menu search-result-menu" role="group" :aria-label="$t('dashboard.searchResultDisplay')" @mousedown.prevent>
+                                                <div class="search-result-settings-title">{{ $t('dashboard.searchResultDisplay') }}</div>
+                                                <button type="button" class="el-dropdown-menu__item search-result-option" :aria-pressed="searchResultDisplay === 'folders'" @click="selectSearchResultDisplay('folders')">
+                                                    <font-awesome-icon icon="folder-open" class="search-result-option-icon" />
+                                                    <span>{{ $t('dashboard.searchResultFolders') }}</span>
+                                                    <font-awesome-icon v-if="searchResultDisplay === 'folders'" icon="check" class="search-result-option-check" />
+                                                </button>
+                                                <button type="button" class="el-dropdown-menu__item search-result-option" :aria-pressed="searchResultDisplay === 'expanded'" @click="selectSearchResultDisplay('expanded')">
+                                                    <font-awesome-icon icon="list" class="search-result-option-icon" />
+                                                    <span>{{ $t('dashboard.searchResultExpanded') }}</span>
+                                                    <font-awesome-icon v-if="searchResultDisplay === 'expanded'" icon="check" class="search-result-option-check" />
+                                                </button>
+                                            </div>
+                                        </template>
+                                    </el-tooltip>
+                                </template>
+                            </el-input>
+                        </div>
+                        <FilterDropdown
+                            v-model:filters="filters"
+                            :channelNameOptions="channelNameOptions"
+                            @change="handleFilterChange"
+                        />
                     </div>
-                    <!-- 筛选下拉菜单 -->
-                    <FilterDropdown
-                        v-model:filters="filters"
-                        :channelNameOptions="channelNameOptions"
-                        @change="handleFilterChange"
-                    />
-                </div>
-                <div class="actions">
-                <el-tooltip :disabled="disableTooltip" :content="$t('dashboard.linkFormat')" placement="bottom" :show-after="1000">
-                    <span class="el-dropdown-link">
-                        <font-awesome-icon icon="link" class="header-icon" @click="showUrlDialog = true"></font-awesome-icon>
-                    </span>
-                </el-tooltip>
-                <el-tooltip :disabled="disableTooltip" :content="$t('dashboard.logout')" placement="bottom" :show-after="1000">
-                    <font-awesome-icon icon="sign-out-alt" class="header-icon" @click="handleLogout"></font-awesome-icon>
-                </el-tooltip>
-                </div>
-            </div>
-            </el-header>
-            <el-main class="main-container" :class="{ 'has-batch-toolbar': selectedFiles.length > 0 }">
+                </template>
+            </AdminHeader>
+            <el-main class="main-container" data-entry="up" :class="{ 'has-batch-toolbar': selectedFiles.length > 0 }">
             <!-- 目录导航 -->
             <div class="breadcrumb-container">
                 <DashboardCheckbox
@@ -68,20 +103,67 @@
                 </div>
                 <el-dropdown
                     trigger="click"
-                    @command="sort"
                     class="breadcrumb-sort-dropdown"
+                    @command="setSortField"
                 >
                     <button
                         class="breadcrumb-sort-button"
                         type="button"
                         :title="sortLabel"
                     >
-                        <font-awesome-icon :icon="sortIcon" class="breadcrumb-sort-icon"></font-awesome-icon>
+                        <svg class="breadcrumb-sort-icon" viewBox="0 0 30 18" aria-hidden="true">
+                            <g v-if="sortField === 'time'" class="sort-field-glyph">
+                                <circle cx="7.5" cy="9" r="5.5" />
+                                <path d="M7.5 5.5V9L10 10.5" />
+                            </g>
+                            <g v-else-if="sortField === 'size'" class="sort-field-glyph">
+                                <path d="M2 4H13M2 9H10M2 14H7" />
+                            </g>
+                            <g v-else-if="sortField === 'rawName'" class="sort-field-glyph">
+                                <path d="M5.5 3L4 15M11 3L9.5 15M2.5 7H13M2 11H12.5" />
+                            </g>
+                            <g v-else class="sort-field-glyph">
+                                <path d="M2.5 14L7.5 3L12.5 14M4.3 10H10.7" />
+                            </g>
+                            <path
+                                v-if="sortOrder === 'asc'"
+                                class="sort-order-glyph"
+                                d="M23 13.5V4.5M19 8.5L23 4.5L27 8.5"
+                            />
+                            <path
+                                v-else
+                                class="sort-order-glyph"
+                                d="M23 4.5V13.5M19 9.5L23 13.5L27 9.5"
+                            />
+                        </svg>
                     </button>
                     <template #dropdown>
-                        <el-dropdown-menu>
-                            <el-dropdown-item command="dateDesc">{{ $t('dashboard.sortByDateDesc') }}</el-dropdown-item>
-                            <el-dropdown-item command="nameAsc">{{ $t('dashboard.sortByNameAsc') }}</el-dropdown-item>
+                        <el-dropdown-menu class="sort-dropdown-menu">
+                            <div class="sort-order-wrapper">
+                                <el-radio-group v-model="sortOrder" size="small" @change="setSortOrder">
+                                    <el-radio-button label="asc">{{ $t('dashboard.sortAsc') }}</el-radio-button>
+                                    <el-radio-button label="desc">{{ $t('dashboard.sortDesc') }}</el-radio-button>
+                                </el-radio-group>
+                            </div>
+
+                            <el-divider class="sort-divider" />
+
+                            <el-dropdown-item command="time" :class="{ 'is-selected': sortField === 'time' }">
+                                <span>{{ $t('dashboard.sortByTime') }}</span>
+                                <font-awesome-icon v-if="sortField === 'time'" icon="check" class="sort-field-check" />
+                            </el-dropdown-item>
+                            <el-dropdown-item command="size" :class="{ 'is-selected': sortField === 'size' }">
+                                <span>{{ $t('dashboard.sortBySize') }}</span>
+                                <font-awesome-icon v-if="sortField === 'size'" icon="check" class="sort-field-check" />
+                            </el-dropdown-item>
+                            <el-dropdown-item command="rawName" :class="{ 'is-selected': sortField === 'rawName' }">
+                                <span>{{ $t('dashboard.sortByRawName') }}</span>
+                                <font-awesome-icon v-if="sortField === 'rawName'" icon="check" class="sort-field-check" />
+                            </el-dropdown-item>
+                            <el-dropdown-item command="fileName" :class="{ 'is-selected': sortField === 'fileName' }">
+                                <span>{{ $t('dashboard.sortByFileName') }}</span>
+                                <font-awesome-icon v-if="sortField === 'fileName'" icon="check" class="sort-field-check" />
+                            </el-dropdown-item>
                         </el-dropdown-menu>
                     </template>
                 </el-dropdown>
@@ -130,7 +212,7 @@
                     <p class="empty-hint">{{ hasSearchOrFilter ? $t('dashboard.adjustSearchHint') : $t('dashboard.uploadHint') }}</p>
                 </div>
                 <!-- 文件夹和文件列表 -->
-                <template v-else v-for="(item, index) in paginatedTableData" :key="index">
+                <template v-else v-for="(item, index) in paginatedTableData" :key="`${item.isFolder ? 'folder' : 'file'}:${item.name}`">
                     <!-- 文件夹卡片 -->
                     <FolderCard 
                         v-if="isFolder(item)"
@@ -206,7 +288,7 @@
                 <template v-else>
                     <FileListItem
                         v-for="(item, index) in paginatedTableData"
-                        :key="index"
+                        :key="`${item.isFolder ? 'folder' : 'file'}:${item.name}`"
                         :item="item"
                         v-model:selected="item.selected"
                         :fileLink="getFileLink(item.name)"
@@ -224,18 +306,7 @@
                 </template>
             </div>
             
-            <!-- 选区矩形覆盖层 -->
-            <div
-              v-if="isDragging"
-              class="drag-select-overlay"
-              :style="{
-                position: 'fixed',
-                left: selectionRect.left + 'px',
-                top: selectionRect.top + 'px',
-                width: selectionRect.width + 'px',
-                height: selectionRect.height + 'px'
-              }"
-            ></div>
+            <DragSelectionOverlay v-if="isDragging" :rect="selectionRect" />
 
             <div class="pagination-container">
                 <div class="pagination-center">
@@ -289,7 +360,9 @@
             v-model="showdetailDialog"
             :file="detailFile"
             :fileLink="getFileLink(detailFile?.name)"
-            :urls="allUrl"
+            :root-url="rootUrl"
+            :default-format="defaultUrlFormat"
+            :content-preferences="defaultUrlContents"
             @download="handleDownload(detailFile?.name)"
             @tagManagement="handleTagManagement(detailFile?.name)"
             @block="handleBlock(detailFile?.name)"
@@ -301,7 +374,13 @@
         <el-dialog :title="$t('dashboard.linkFormat')" v-model="showUrlDialog" :width="dialogWidth" :show-close="false" class="settings-dialog settings-dialog-scope">
             <div class="dialog-section">
                 <div class="section-header">
-                    <span class="section-title">{{ $t('settings.defaultCopyLink') }}</span>
+                    <span class="section-title">{{ $t('settings.copyFormatPreference') }}</span>
+                    <el-tooltip placement="top" effect="light">
+                        <template #content>
+                            <div class="link-preference-tooltip" v-html="$t('settings.copyFormatTooltip')"></div>
+                        </template>
+                        <font-awesome-icon icon="question-circle" class="section-help-icon"/>
+                    </el-tooltip>
                 </div>
                 <div class="section-content">
                     <el-radio-group v-model="defaultUrlFormat" class="radio-card-group grid-2x2">
@@ -321,33 +400,57 @@
                             <font-awesome-icon icon="quote-right" class="radio-icon"/>
                             <span>BBCode</span>
                         </el-radio>
-                        <el-radio label="tgId" class="radio-card">
-                            <font-awesome-icon icon="paper-plane" class="radio-icon"/>
-                            <span>TG File ID</span>
-                        </el-radio>
-                        <el-radio label="s3Location" class="radio-card">
-                            <font-awesome-icon icon="cloud" class="radio-icon"/>
-                            <span>{{ $t('settings.s3Link') }}</span>
-                        </el-radio>
                     </el-radio-group>
                 </div>
             </div>
 
             <div class="dialog-section">
                 <div class="section-header">
-                    <span class="section-title">{{ $t('settings.customLink') }}</span>
-                    <el-tooltip :content="$t('settings.customLinkTooltip')" placement="top" raw-content>
+                    <span class="section-title">{{ $t('settings.contentPreference') }}</span>
+                    <el-tooltip placement="top" effect="light">
+                        <template #content>
+                            <div class="link-preference-tooltip" v-html="$t('settings.contentPreferenceTooltip')"></div>
+                        </template>
                         <font-awesome-icon icon="question-circle" class="section-help-icon"/>
                     </el-tooltip>
                 </div>
                 <div class="section-content">
-                    <div class="setting-item">
-                        <span class="setting-label">{{ $t('settings.enableCustom') }}</span>
-                        <el-switch v-model="useCustomUrl" active-value="true" inactive-value="false" />
+                    <div v-for="group in linkContentGroups" :key="group.key" class="link-content-setting">
+                        <span class="setting-label">{{ group.label }}</span>
+                        <el-radio-group v-model="defaultUrlContents[group.key]" class="link-content-options">
+                            <el-radio v-for="content in group.contents" :key="content" :label="content">
+                                {{ $t(linkContentLabels[content]) }}
+                            </el-radio>
+                        </el-radio-group>
                     </div>
-                    <div class="setting-item" v-if="useCustomUrl === 'true'">
-                        <span class="setting-label">{{ $t('settings.customPrefix') }}</span>
-                        <el-input v-model="customUrlPrefix" :placeholder="$t('settings.customPrefixPlaceholder')" class="setting-input"/>
+                    <div class="link-custom-setting">
+                        <div class="link-setting-header">
+                            <span class="setting-label">{{ $t('settings.customLink') }}</span>
+                            <el-tooltip placement="top" effect="light">
+                                <template #content>
+                                    <div class="link-preference-tooltip" v-html="$t('settings.customContentTooltip')"></div>
+                                </template>
+                                <font-awesome-icon icon="question-circle" class="inline-help-icon"/>
+                            </el-tooltip>
+                        </div>
+                        <div v-if="userConfig?.urlPrefix" class="default-url-prefix">
+                            <span>{{ $t('settings.currentDefaultUrlPrefix') }}</span>
+                            <el-input
+                                :model-value="userConfig.urlPrefix"
+                                :title="userConfig.urlPrefix"
+                                :aria-label="$t('settings.currentDefaultUrlPrefix')"
+                                readonly
+                                size="small"
+                            />
+                        </div>
+                        <div class="setting-item">
+                            <span class="setting-label">{{ $t('settings.enableCustom') }}</span>
+                            <el-switch v-model="useCustomUrl" active-value="true" inactive-value="false" />
+                        </div>
+                        <div class="setting-item" v-if="useCustomUrl === 'true'">
+                            <span class="setting-label">{{ $t('settings.customPrefix') }}</span>
+                            <el-input v-model="customUrlPrefix" :placeholder="$t('settings.customPrefixPlaceholder')" class="setting-input"/>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -361,6 +464,7 @@
         <TagManagementDialog
             v-model="showTagDialog"
             :fileId="currentTagFile"
+            :fileMetadata="tagFileMetadata"
             @tagsUpdated="handleTagsUpdated"
         />
 
@@ -398,7 +502,7 @@
 <script>
 import { mapGetters } from 'vuex';
 import JSZip from 'jszip';
-import DashboardTabs from '@/components/DashboardTabs.vue';
+import AdminHeader from '@/components/dashboard/AdminHeader.vue';
 import TagManagementDialog from '@/components/dashboard/TagManagementDialog.vue';
 import BatchTagDialog from '@/components/dashboard/BatchTagDialog.vue';
 import SkeletonLoader from '@/components/dashboard/SkeletonLoader.vue';
@@ -407,6 +511,7 @@ import FolderCard from '@/components/dashboard/FolderCard.vue';
 import MoveFileDialog from '@/components/dashboard/MoveFileDialog.vue';
 import FileListItem from '@/components/dashboard/FileListItem.vue';
 import FileDetailDialog from '@/components/dashboard/FileDetailDialog.vue';
+import DragSelectionOverlay from '@/components/dashboard/DragSelectionOverlay.vue';
 import BatchActionBar from '@/components/dashboard/BatchActionBar.vue';
 import MobileActionSheet from '@/components/dashboard/MobileActionSheet.vue';
 import MobileDirectoryDrawer from '@/components/dashboard/MobileDirectoryDrawer.vue';
@@ -418,12 +523,29 @@ import fetchWithAuth from '@/utils/fetchWithAuth';
 import { validateFolderPath } from '@/utils/pathValidator';
 import backgroundManager from '@/mixins/backgroundManager';
 import { ref } from 'vue';
+import { useWindowSize } from '@vueuse/core';
 import { useDragSelect } from '@/utils/dashboard/useDragSelect.js';
+import { isImageFile, isVideoFile, isAudioFile } from '@/utils/mimeTypes';
+import { LINK_CONTENT_GROUPS, LINK_CONTENT_LABELS, loadLinkPreferences, getManagementCopyLink } from '@/utils/dashboard/fileLinks';
+
+const SORT_FIELDS = ['time', 'size', 'rawName', 'fileName'];
+const SORT_ORDERS = ['asc', 'desc'];
+const SEARCH_RESULT_DISPLAYS = ['folders', 'expanded'];
+
+function getStoredOption(key, validValues, fallback) {
+    try {
+        const value = localStorage.getItem(key);
+        return validValues.includes(value) ? value : fallback;
+    } catch {
+        return fallback;
+    }
+}
 
 export default {
 name: 'AdminDashBoard',
 mixins: [backgroundManager],
 data() {
+    const linkPreferences = loadLinkPreferences(localStorage);
     return {
         Number: 0,
         directFileCount: 0, // 当前目录直接子文件数量
@@ -436,15 +558,23 @@ data() {
         searchIncludeTags: '', // 包含的标签，逗号分隔
         searchExcludeTags: '', // 排除的标签，逗号分隔
         isSearchMode: false,
+        searchResultDisplay: getStoredOption('searchResultDisplay', SEARCH_RESULT_DISPLAYS, 'expanded'),
+        searchSettingsOpen: false,
+        searchIconPressTimer: null,
+        searchIconPressStart: null,
+        searchIconLongPressed: false,
         currentPage: 1,
         pageSize: 15,
         selectedFiles: [],
-        sortOption: 'dateDesc',
+        sortField: getStoredOption('sortField', SORT_FIELDS, 'time'),
+        sortOrder: getStoredOption('sortOrder', SORT_ORDERS, 'desc'),
         isUploading: false,
         showdetailDialog: false,
         detailFile: null,
-        activeUrlTab: 'originUrl',
-        defaultUrlFormat: 'originUrl',
+        defaultUrlFormat: linkPreferences.format,
+        defaultUrlContents: linkPreferences.contents,
+        linkContentGroups: LINK_CONTENT_GROUPS,
+        linkContentLabels: LINK_CONTENT_LABELS,
         showUrlDialog: false,
         useCustomUrl: 'false', // 是否启用自定义链接
         customUrlPrefix: '', // 自定义链接前缀
@@ -484,7 +614,7 @@ data() {
     }
 },
 components: {
-    DashboardTabs,
+    AdminHeader,
     TagManagementDialog,
     BatchTagDialog,
     SkeletonLoader,
@@ -493,6 +623,7 @@ components: {
     FileListItem,
     FileDetailDialog,
     BatchActionBar,
+    DragSelectionOverlay,
     MobileActionSheet,
     MobileDirectoryDrawer,
     DashboardCheckbox,
@@ -501,6 +632,7 @@ components: {
     LanguageSwitcher
 },
 setup() {
+    const { width: viewportWidth } = useWindowSize();
     const cardContainerRef = ref(null);
     const listContainerRef = ref(null);
     const viewModeRef = ref('card');
@@ -516,6 +648,7 @@ setup() {
     });
 
     return {
+        viewportWidth,
         cardContainerRef,
         listContainerRef,
         viewModeRef,
@@ -525,6 +658,7 @@ setup() {
     };
 },
 computed: {
+    tagFileMetadata() { return this.tableData.find(file => file.name === this.currentTagFile)?.metadata || {}; },
     ...mapGetters(['adminUrlSettings', 'userConfig']),
     filteredTableData() {
         return this.tableData;
@@ -532,9 +666,9 @@ computed: {
     totalPages() {
         return Math.ceil(this.filteredTableData.length / this.pageSize) || 1;
     },
-    // 基于当前文件夹直接子文件和子文件夹数量计算的真实总页数
+    // 展开结果按递归文件总数分页，目录模式按直接子项分页。
     realTotalPages() {
-        const total = this.directFolderCount + this.directFileCount;
+        const total = this.recursiveSearchResults ? this.Number : this.directFolderCount + this.directFileCount;
         return Math.ceil(total / this.pageSize) || 1;
     },
     // 计算当前激活的筛选条件数量（数组形式）
@@ -544,6 +678,9 @@ computed: {
     // 判断是否处于搜索或筛选模式
     hasSearchOrFilter() {
         return this.isSearchMode || this.activeFilterCount > 0;
+    },
+    recursiveSearchResults() {
+        return this.hasSearchOrFilter && this.searchResultDisplay === 'expanded';
     },
     paginatedTableData() {
         const sortedData = this.sortData(this.filteredTableData);
@@ -580,14 +717,19 @@ computed: {
         });
         return data;
     },
-    sortIcon() {
-        return this.sortOption === 'dateDesc' ? 'sort-amount-down' : 'sort-alpha-up';
-    },
     sortLabel() {
-        return this.sortOption === 'dateDesc' ? this.$t('dashboard.sortByDateDesc') : this.$t('dashboard.sortByNameAsc');
+        const labelKeys = {
+            time: 'dashboard.sortByTime',
+            size: 'dashboard.sortBySize',
+            rawName: 'dashboard.sortByRawName',
+            fileName: 'dashboard.sortByFileName'
+        };
+        const fieldLabel = this.$t(labelKeys[this.sortField] || labelKeys.time);
+        const orderLabel = this.$t(this.sortOrder === 'desc' ? 'dashboard.sortDesc' : 'dashboard.sortAsc');
+        return `${fieldLabel} · ${orderLabel}`;
     },
     dialogWidth() {
-        return window.innerWidth > 768 ? '50%' : '90%';
+        return this.viewportWidth > 768 ? '50%' : '90%';
     },
     detailDialogWidth() {
         return window.innerWidth > 768 ? '70%' : '90%';
@@ -599,30 +741,6 @@ computed: {
             return this.$t('filter.blocked');
         } else {
             return this.$t('filter.normal');
-        }
-    },
-    allUrl() {
-        // 外链图片均采用外链
-        if (this.detailFile?.metadata?.Channel === 'External') {
-            return {
-                'originUrl': `${this.detailFile?.metadata?.ExternalLink}`,
-                'mdUrl': `![${this.detailFile?.metadata?.FileName || this.detailFile?.name}](${this.detailFile?.metadata?.ExternalLink})`,
-                'htmlUrl': `<img src="${this.detailFile?.metadata?.ExternalLink}" alt="${this.detailFile?.metadata?.FileName || this.detailFile?.name}" width=100%>`,
-                'bbUrl': `[img]${this.detailFile?.metadata?.ExternalLink}[/img]`,
-                'tgId': this.detailFile?.metadata?.TgFileId || this.$t('fileDetail.unknown'),
-                'S3Location': this.detailFile?.metadata?.S3Location || this.$t('fileDetail.unknown'),
-                'S3CdnFileUrl': this.detailFile?.metadata?.S3CdnFileUrl || this.$t('fileDetail.unknown')
-            }
-        } else {
-            return {
-                'originUrl': `${this.rootUrl}${this.detailFile?.name}`,
-                'mdUrl': `![${this.detailFile?.metadata?.FileName || this.detailFile?.name}](${this.rootUrl}${this.detailFile?.name})`,
-                'htmlUrl': `<img src="${this.rootUrl}${this.detailFile?.name}" alt="${this.detailFile?.metadata?.FileName || this.detailFile?.name}" width=100%>`,
-                'bbUrl': `[img]${this.rootUrl}${this.detailFile?.name}[/img]`,
-                'tgId': this.detailFile?.metadata?.TgFileId || this.$t('fileDetail.unknown'),
-                'S3Location': this.detailFile?.metadata?.S3Location || this.$t('fileDetail.unknown'),
-                'S3CdnFileUrl': this.detailFile?.metadata?.S3CdnFileUrl || this.$t('fileDetail.unknown')
-            }
         }
     },
     tableColumnNum() {
@@ -641,6 +759,9 @@ computed: {
     selectedPageFiles() {
         // 如果当前页有文件被选中，则返回 true，否则返回 false
         return this.paginatedTableData.some(file => file.selected);
+    },
+    selectedTableFiles() {
+        return this.tableData.filter(file => file.selected);
     },
     rootUrl() {
         // 链接前缀，优先级：用户自定义 > urlPrefix > 默认
@@ -677,27 +798,23 @@ watch: {
         },
         immediate: true
     },
-    tableData: {
-        handler(newData) {
-            // selectedFiles 增加 newData中新选中，不包含在 selectedFiles 中的文件
-            this.selectedFiles = this.selectedFiles.concat(newData.filter(file => file.selected && !this.selectedFiles.includes(file)));
-            // selectedFiles 删掉 newData 中已取消选中的文件
-            this.selectedFiles = this.selectedFiles.filter(file => file.selected);
-            // selectedFiles 删掉 tableData 中已删除的文件
-            this.selectedFiles = this.selectedFiles.filter(file => newData.includes(file));
-        },
-        deep: true
-    },
-    sortOption(newOption) {
-        localStorage.setItem('sortOption', newOption);
+    selectedTableFiles(newSelection) {
+        // 只跟踪选择和列表成员变化，避免每次勾选都遍历元数据与预览数组。
+        // 保留已有选择的顺序，让跨页批量操作仍按原来的选择顺序执行。
+        const selectedSet = new Set(newSelection);
+        const previousSelection = new Set(this.selectedFiles);
+        const retainedSelection = this.selectedFiles.filter(file => selectedSet.has(file));
+        const addedSelection = newSelection.filter(file => !previousSelection.has(file));
+        this.selectedFiles = retainedSelection.concat(addedSelection);
     },
     defaultUrlFormat(newFormat) {
         localStorage.setItem('defaultUrlFormat', newFormat);
     },
-    showdetailDialog(newVal) {
-        if (newVal) {
-            this.activeUrlTab = this.defaultUrlFormat || 'originUrl';
-        }
+    defaultUrlContents: {
+        handler(contents) {
+            localStorage.setItem('defaultUrlContents', JSON.stringify(contents));
+        },
+        deep: true
     },
     customUrlPrefix(val) {
         this.$store.commit('setAdminUrlSettings', { key: 'customUrlPrefix', value: val })
@@ -825,6 +942,54 @@ methods: {
         }
         return bytes.toFixed(i > 0 ? 1 : 0) + ' ' + units[i];
     },
+    handleSearchIconPointerDown(event) {
+        this.cancelSearchIconPress();
+        this.searchIconLongPressed = false;
+        if (!['touch', 'pen'].includes(event.pointerType) || event.isPrimary === false) return;
+        this.searchIconPressStart = { x: event.clientX, y: event.clientY };
+        this.searchIconPressTimer = setTimeout(() => {
+            this.searchIconPressTimer = null;
+            this.searchIconLongPressed = true;
+            this.$refs.searchSettingsPopup.onOpen(event, 0);
+        }, 500);
+    },
+    handleSearchIconPointerMove(event) {
+        const start = this.searchIconPressStart;
+        if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) {
+            this.searchIconLongPressed = true;
+            this.cancelSearchIconPress();
+        }
+    },
+    cancelSearchIconPress() {
+        clearTimeout(this.searchIconPressTimer);
+        this.searchIconPressTimer = null;
+        this.searchIconPressStart = null;
+    },
+    handleSearchIconClick(event) {
+        if (this.searchIconLongPressed) {
+            event.preventDefault();
+            return;
+        }
+        return this.handleSearch();
+    },
+    selectSearchResultDisplay(mode) {
+        this.$refs.searchInput.focus();
+        this.$refs.searchSettingsPopup.hide();
+        return this.setSearchResultDisplay(mode);
+    },
+    setSearchResultDisplay(mode) {
+        if (!SEARCH_RESULT_DISPLAYS.includes(mode) || mode === this.searchResultDisplay) return;
+        this.searchResultDisplay = mode;
+        try {
+            localStorage.setItem('searchResultDisplay', mode);
+        } catch (error) {
+            console.warn('Could not save search result display preference:', error);
+        }
+        if (this.hasSearchOrFilter) {
+            this.currentPage = 1;
+            return this.refreshFileList();
+        }
+    },
     handleSearch() {
         this.search = this.tempSearch;
         this.isSearchMode = this.search.trim() !== '';
@@ -950,9 +1115,6 @@ methods: {
     openDetailDialog(index, key) {
         this.detailFile = this.paginatedTableData[index];
         this.showdetailDialog = true;
-    },
-    handleTabClick(tab) {
-        this.activeUrlTab = tab.props.name;
     },
     handleUrlClick(event) {
         // 复制到剪贴板
@@ -1182,49 +1344,10 @@ methods: {
         this.$message.success(this.$t('dashboard.batchCopyLinksSuccess'));
     },
     handleCopy(index, key) {
-        let text = '';
-        if (this.paginatedTableData[index].metadata?.Channel === 'External') {
-            switch (this.defaultUrlFormat) {
-                case 'originUrl':
-                    text = this.paginatedTableData[index].metadata?.ExternalLink;
-                    break;
-                case 'mdUrl':
-                    text = `![${this.paginatedTableData[index].metadata?.FileName || key}](${this.paginatedTableData[index].metadata?.ExternalLink})`;
-                    break;
-                case 'htmlUrl':
-                    text = `<img src="${this.paginatedTableData[index].metadata?.ExternalLink}" alt="${this.paginatedTableData[index].metadata?.FileName || key}" width=100%>`;
-                    break;
-                case 'bbUrl':
-                    text = `[img]${this.paginatedTableData[index].metadata?.ExternalLink}[/img]`;
-                    break;
-                case 'tgId':
-                    text = this.paginatedTableData[index].metadata?.TgFileId || 'none';
-                    break;
-                case 's3Location':
-                    text = this.paginatedTableData[index].metadata?.S3Location || 'none';
-                    break;
-            }
-        } else {
-            switch (this.defaultUrlFormat) {
-                case 'originUrl':
-                    text = `${this.rootUrl}${key}`;
-                    break;
-                case 'mdUrl':
-                    text = `![${this.paginatedTableData[index].metadata?.FileName || key}](${this.rootUrl}${key})`;
-                    break;
-                case 'htmlUrl':
-                    text = `<img src="${this.rootUrl}${key}" alt="${this.paginatedTableData[index].metadata?.FileName || key}" width=100%>`;
-                    break;
-                case 'bbUrl':
-                    text = `[img]${this.rootUrl}${key}[/img]`;
-                    break;
-                case 'tgId':
-                    text = this.paginatedTableData[index].metadata?.TgFileId || 'none';
-                    break;
-                case 's3Location':
-                    text = this.paginatedTableData[index].metadata?.S3Location || 'none';
-                    break;
-            }
+        const text = this.generateFileLink(key, this.paginatedTableData[index]?.metadata);
+        if (!text) {
+            this.$message.warning(this.$t('dashboard.noLinksAvailable'));
+            return;
         }
         navigator.clipboard ? navigator.clipboard.writeText(text).then(() => this.$message.success(this.$t('dashboard.copyFileLinkSuccess'))) :
         this.copyToClipboardFallback(text);
@@ -1240,10 +1363,11 @@ methods: {
                 this.searchIncludeTags,
                 this.searchExcludeTags,
                 60,
-                this.filters
+                this.filters,
+                this.recursiveSearchResults
             );
             // 获取新的文件列表后
-            await this.fetchFileList();
+            await this.fetchFileList({ preserveSelection: true });
         } catch (error) {
             this.$message.error(this.$t('dashboard.loadMoreFailed'));
         } finally {
@@ -1257,23 +1381,69 @@ methods: {
             this.Number += num;
         }
     },
-    sort(command) {
-        this.sortOption = command;
+    setSortField(field) {
+        if (!SORT_FIELDS.includes(field)) return;
+        this.sortField = field;
+        this.currentPage = 1;
+        localStorage.setItem('sortField', field);
+    },
+    setSortOrder(order) {
+        if (!SORT_ORDERS.includes(order)) return;
+        this.sortOrder = order;
+        this.currentPage = 1;
+        localStorage.setItem('sortOrder', order);
     },
     sortData(data) {
-        // 文件夹始终在前
+        if (!Array.isArray(data)) return [];
+
         const folders = data.filter(file => file.isFolder);
         const files = data.filter(file => !file.isFolder);
 
-        if (this.sortOption === 'dateDesc') {
-            // 按时间降序
-            folders.sort((a, b) => new Date(b.metadata?.TimeStamp) - new Date(a.metadata?.TimeStamp));
-            files.sort((a, b) => new Date(b.metadata?.TimeStamp) - new Date(a.metadata?.TimeStamp));
-        } else {
-            // 按文件名升序
-            folders.sort((a, b) => a.name.localeCompare(b.name));
-            files.sort((a, b) => a.name.localeCompare(b.name));
-        }
+        const getSizeInBytes = (item) => {
+            const parseSize = (value) => {
+                if (value === null || value === undefined || value === '') return null;
+                const parsedValue = Number(value);
+                return Number.isFinite(parsedValue) ? parsedValue : null;
+            };
+            const sizeInBytes = parseSize(item.metadata?.FileSizeBytes);
+            if (sizeInBytes !== null) return sizeInBytes;
+
+            const sizeInMegabytes = parseSize(item.metadata?.FileSize);
+            if (sizeInMegabytes !== null) return sizeInMegabytes * 1024 * 1024;
+
+            return parseSize(item.size) ?? 0;
+        };
+
+        const getValue = (item) => {
+            switch (this.sortField) {
+                case 'size':
+                    return getSizeInBytes(item);
+                case 'rawName':
+                    return item.metadata?.RawName || item.name || '';
+                case 'fileName':
+                    return item.metadata?.FileName || item.name || '';
+                case 'time':
+                default:
+                    return item.metadata?.TimeStamp ? new Date(item.metadata.TimeStamp).getTime() : 0;
+            }
+        };
+
+        const compare = (a, b) => {
+            const valA = getValue(a);
+            const valB = getValue(b);
+
+            let result = 0;
+            if (typeof valA === 'string' || typeof valB === 'string') {
+                result = String(valA || '').localeCompare(String(valB || ''));
+            } else {
+                result = valA - valB;
+            }
+
+            return this.sortOrder === 'desc' ? -result : result;
+        };
+
+        folders.sort(compare);
+        files.sort(compare);
 
         return folders.concat(files);
     },
@@ -1292,18 +1462,7 @@ methods: {
             videoElement.msRequestFullscreen();
         }
     },
-    handleLogout() {
-        const url = process.env.NODE_ENV === 'production' ? '/api/auth/logout' : '/api/api/auth/logout';
-        fetch(url, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ authType: 'admin' })
-        }).finally(() => {
-            this.$store.commit('setAdminLoggedIn', false);
-            this.$router.push('/adminLogin');
-        });
-    },
+
     handleSelectPage() {
         if (this.selectPage) {
             this.paginatedTableData.forEach(file => file.selected = false);
@@ -1547,38 +1706,9 @@ methods: {
                 link.click();
             });
     },
-    isVideo(file) {
-        // 排除音频文件
-        if (this.isAudio(file)) return false;
-        let flag = file.metadata?.FileType?.includes('video');
-        // 用文件名后缀判断是否为视频文件
-        if (!flag) {
-            const videoExtensions = ['mp4', 'webm', 'ogg', 'avi', 'mov', 'flv', 'wmv', 'mkv', 'rmvb', '3gp', 'mpg', 'mpeg', 'm4v', 'f4v', 'rm', 'asf', 'dat', 'ts', 'vob', 'swf', 'divx', 'xvid', 'm2ts', 'mts', 'm2v', '3g2', '3gp2', '3gpp', '3gpp2', 'mpe', 'm1v', 'mpv', 'mpv2', 'mp2v', 'm2t', 'm2ts', 'm2v', 'm4v'];
-            const extension = file.name.substring(file.name.lastIndexOf('.') + 1).toLowerCase();
-            flag = videoExtensions.includes(extension);
-        }
-        return flag;
-    },
-    isAudio(file) {
-        let flag = file.metadata?.FileType?.includes('audio');
-        // 用文件名后缀判断是否为音频文件
-        if (!flag) {
-            const audioExtensions = ['mp3', 'wav', 'flac', 'aac', 'ogg', 'wma', 'm4a', 'ape', 'aiff', 'alac', 'opus', 'mid', 'midi', 'm4b', 'm4p', 'm4r', 'amr', 'au', 'ra', 'ram'];
-            const extension = file.name.substring(file.name.lastIndexOf('.') + 1).toLowerCase();
-            flag = audioExtensions.includes(extension);
-        }
-        return flag;
-    },
-    isImage(file) {
-        let flag = file.metadata?.FileType?.includes('image');
-        // 用文件名后缀判断是否为图片文件
-        if (!flag) {
-            const imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'svg', 'ico', 'tiff', 'tif', 'psd', 'ai', 'eps', 'raw', 'cr2', 'nef', 'orf', 'sr2', 'dng', 'arw', 'rw2', 'raf', 'pef', 'x3f', 'srf', 'erf', 'mrw', 'nrw', 'kdc', 'dcr', 'mef', 'mos', 'crw', 'raf', 'rwl', 'srw', '3fr', 'fff', 'iiq', 'qtk', 'bay', 'k25', 'kdc', 'dcs', 'drf', 'dng', 'erf', 'kdc', 'mdc', 'mef', 'mos', 'mrw', 'nef', 'nrw', 'orf', 'pef', 'ptx', 'pxn', 'r3d', 'raf', 'raw', 'rwl', 'rw2', 'rwz', 'sr2', 'srf', 'x3f'];
-            const extension = file.name.substring(file.name.lastIndexOf('.') + 1).toLowerCase();
-            flag = imageExtensions.includes(extension);
-        }
-        return flag;
-    },
+    isVideo: isVideoFile,
+    isAudio: isAudioFile,
+    isImage: isImageFile,
     getFileLink(filename) {
         const fileLink = process.env.NODE_ENV === 'production' ? `/file/${filename}?from=admin` : `/api/file/${filename}?from=admin`;
         return fileLink;
@@ -1690,9 +1820,10 @@ methods: {
                     this.searchIncludeTags,
                     this.searchExcludeTags,
                     neededFileCount,
-                    this.filters
+                    this.filters,
+                    this.recursiveSearchResults
                 );
-                await this.fetchFileList();
+                await this.fetchFileList({ preserveSelection: true });
             }
 
             this.currentPage = Math.min(targetPage, this.totalPages);
@@ -1704,9 +1835,9 @@ methods: {
     },
     // 判断是否为文件夹
     isFolder(item) {
-        // 如果是已经标记为文件夹的项目，直接返回true
-        if (item.isFolder) {
-            return true;
+        // 尊重文件列表的类型，避免把递归结果中的文件误判为文件夹。
+        if (typeof item.isFolder === 'boolean') {
+            return item.isFolder;
         }
         
         // 获取真实的文件路径（去除URL前缀）
@@ -1811,6 +1942,7 @@ methods: {
     
     // 进入文件夹
     enterFolder(folderPath) {
+        this.currentPage = 1;
         // 确保路径末尾有 '/'
         this.currentPath = folderPath + (folderPath.endsWith('/') ? '' : '/');
         // 刷新文件列表，到指定currentPath下
@@ -1819,6 +1951,7 @@ methods: {
     
     // 导航到指定文件夹
     navigateToFolder(path) {
+        this.currentPage = 1;
         // 确保空路径时不添加 '/'
         this.currentPath = path ? (path + (path.endsWith('/') ? '' : '/')) : '';
         // 刷新文件列表，到指定currentPath下
@@ -1826,21 +1959,27 @@ methods: {
     },
     
     // 获取文件列表
-    async fetchFileList() {
+    async fetchFileList({ preserveSelection = false } = {}) {
         this.loading = true;
         try {
             // 从本地存储获取数据
             const data = fileManager.getLocalFileList();
+
+            // 追加分页数据时保留当前选择，用类型和路径区分文件与文件夹。
+            const selectedKeys = new Set(preserveSelection
+                ? this.tableData.filter(item => item.selected)
+                    .map(item => `${item.isFolder ? 'folder' : 'file'}:${item.name}`)
+                : []);
             
             // 解析返回的数据
-            const folders = new Set(data.directories || []);
+            const folders = new Set(this.recursiveSearchResults ? [] : data.directories || []);
             const files = data.files || [];
 
             // 处理文件夹数据
             const folderItems = Array.from(folders).map(folder => ({
                 name: folder,
                 isFolder: true,
-                selected: false,
+                selected: selectedKeys.has(`folder:${folder}`),
                 metadata: { FileName: folder.split('/').pop() }
             }));
 
@@ -1848,7 +1987,7 @@ methods: {
             const fileItems = files.map(file => ({
                 name: file.name,
                 isFolder: false,
-                selected: false,
+                selected: selectedKeys.has(`file:${file.name}`),
                 metadata: file.metadata
             }));
 
@@ -1880,7 +2019,8 @@ methods: {
                 this.searchKeywords,
                 this.searchIncludeTags,
                 this.searchExcludeTags,
-                this.filters
+                this.filters,
+                this.recursiveSearchResults
             );
             if (success) {
                 await this.fetchFileList();
@@ -1924,38 +2064,38 @@ methods: {
         }
         this.showBatchTagDialog = true;
     },
-    async handleTagsUpdated(tags) {
-        // 更新本地文件数据中的标签
-        const fileIndex = this.tableData.findIndex(file => file.name === this.currentTagFile);
-        if (fileIndex !== -1) {
-            // 更新 tableData 中的标签
-            if (!this.tableData[fileIndex].metadata) {
-                this.tableData[fileIndex].metadata = {};
-            }
-            this.tableData[fileIndex].metadata.Tags = tags;
-            
-            // 如果详情对话框正在显示这个文件，也更新详情数据
-            if (this.showdetailDialog && this.detailFile?.name === this.currentTagFile) {
-                if (!this.detailFile.metadata) {
-                    this.detailFile.metadata = {};
-                }
-                this.detailFile.metadata.Tags = tags;
-            }
-        }
+    handleTagsUpdated(tags) {
+        this.handleBatchTagsUpdated([{ fileId: this.currentTagFile, tags, saved: true }]);
     },
-    async handleBatchTagsUpdated() {
-        // 刷新文件列表以显示更新后的标签
-        await this.refreshLocalFileList();
+    handleBatchTagsUpdated(results) {
+        const updates = new Map(results.filter(result => result.saved).map(result => [result.fileId, result.tags]));
+        for (const file of this.tableData) {
+            if (updates.has(file.name)) file.metadata = { ...file.metadata, Tags: updates.get(file.name) };
+        }
+        if (this.detailFile && updates.has(this.detailFile.name)) {
+            this.detailFile.metadata = { ...this.detailFile.metadata, Tags: updates.get(this.detailFile.name) };
+        }
+        const cached = fileManager.getLocalFileList();
+        for (const file of cached.files || []) {
+            if (updates.has(file.name)) file.metadata = { ...file.metadata, Tags: updates.get(file.name) };
+        }
+        fileManager.updateFileListCache(cached);
     },
     handleMetadataUpdated(fileId, updatedMetadata) {
+        // 合并更新后的 metadata；有效期改为永久时服务端不再返回 ExpiresAt，需要同步移除
+        const merge = (metadata) => {
+            const merged = { ...metadata, ...updatedMetadata };
+            if (!('ExpiresAt' in updatedMetadata)) delete merged.ExpiresAt;
+            return merged;
+        };
         // 更新 tableData 中对应文件的 metadata
         const fileIndex = this.tableData.findIndex(f => f.name === fileId);
         if (fileIndex !== -1) {
-            this.tableData[fileIndex].metadata = { ...this.tableData[fileIndex].metadata, ...updatedMetadata };
+            this.tableData[fileIndex].metadata = merge(this.tableData[fileIndex].metadata);
         }
         // 如果 detailFile 正在显示该文件，同步更新 detailFile
         if (this.detailFile && this.detailFile.name === fileId) {
-            this.detailFile.metadata = { ...this.detailFile.metadata, ...updatedMetadata };
+            this.detailFile.metadata = merge(this.detailFile.metadata);
         }
     },
     handleFileRenamed(oldFileId, newFileId, updatedMetadata) {
@@ -1978,26 +2118,7 @@ methods: {
     },
     // 生成单个文件链接
     generateFileLink(key, metadata) {
-        const isExternal = metadata?.Channel === 'External';
-        const baseUrl = isExternal ? metadata?.ExternalLink : `${this.rootUrl}${key}`;
-        const fileName = metadata?.FileName || key;
-        
-        switch (this.defaultUrlFormat) {
-            case 'originUrl':
-                return baseUrl;
-            case 'mdUrl':
-                return `![${fileName}](${baseUrl})`;
-            case 'htmlUrl':
-                return `<img src="${baseUrl}" alt="${fileName}" width=100%>`;
-            case 'bbUrl':
-                return `[img]${baseUrl}[/img]`;
-            case 'tgId':
-                return metadata?.TgFileId || '';
-            case 's3Location':
-                return metadata?.S3Location || '';
-            default:
-                return baseUrl;
-        }
+        return getManagementCopyLink({ name: key, metadata }, this.rootUrl, this.defaultUrlFormat, this.defaultUrlContents);
     },
     // 复制文件夹中所有文件的链接
     async handleFolderCopy(folderName) {
@@ -2083,6 +2204,7 @@ mounted() {
     }
 },
 beforeUnmount() {
+    this.cancelSearchIconPress();
     window.removeEventListener('resize', this.updateResponsivePageSize);
 }
 
@@ -2093,6 +2215,57 @@ beforeUnmount() {
 <style scoped src="@/styles/admin-common.css"></style>
 
 <style scoped>
+.link-content-setting {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.link-content-setting > .setting-label {
+    align-self: flex-start;
+    text-align: left;
+}
+.link-custom-setting {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.link-setting-header {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+.link-preference-tooltip {
+    --link-example-prefix: #b45309;
+    --link-example-file-id: #15803d;
+    max-width: min(320px, calc(100vw - 48px));
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+:global(html.dark .link-preference-tooltip) {
+    --link-example-prefix: #ffb74d;
+    --link-example-file-id: #81c784;
+}
+.link-preference-tooltip :deep(.custom-prefix-example) {
+    color: var(--link-example-prefix);
+    font-weight: 600;
+}
+.link-preference-tooltip :deep(.file-id-example) {
+    color: var(--link-example-file-id);
+    font-weight: 600;
+}
+.link-content-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+}
+.link-content-options :deep(.el-radio) {
+    margin-right: 0;
+    white-space: normal;
+    height: auto;
+    min-height: 32px;
+}
 .container {
     background: var(--admin-container-bg-color);
     min-height: 100vh;
@@ -2118,18 +2291,9 @@ beforeUnmount() {
 }
 
 @media (max-width: 768px) {
-    .search-card :deep(.el-input__inner) {
-        height: 28px;
-        font-size: 0.85em;
-        width: 50vw;
-    }
-    
-    .search-card :deep(.el-input__wrapper) {
-        padding: 0 12px;
-    }
-    
-    .search-card :deep(.el-input__inner:focus) {
-        width: 65vw;
+    .pagination-container :deep(.btn-prev),
+    .pagination-container :deep(.btn-next) {
+        display: none !important;
     }
 }
 
@@ -2176,7 +2340,7 @@ beforeUnmount() {
     border-radius: 5px;
     background: color-mix(in srgb, var(--primary-color) 12%, transparent);
     transform: translateX(0);
-    transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: transform var(--highlight-transition);
     pointer-events: none;
 }
 
@@ -2198,7 +2362,7 @@ beforeUnmount() {
     color: var(--el-text-color-secondary);
     background: transparent;
     cursor: pointer;
-    transition: color 0.16s ease;
+    transition: color var(--highlight-transition);
 }
 
 .breadcrumb-view-button:hover {
@@ -2221,7 +2385,7 @@ beforeUnmount() {
 }
 
 .breadcrumb-sort-button {
-    width: 32px;
+    width: 44px;
     height: 32px;
     box-sizing: border-box;
     display: inline-flex;
@@ -2248,8 +2412,22 @@ beforeUnmount() {
 }
 
 .breadcrumb-sort-icon {
-    width: 14px;
-    height: 14px;
+    width: 30px;
+    height: 18px;
+    overflow: visible;
+}
+
+.sort-field-glyph,
+.sort-order-glyph {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.sort-order-glyph {
+    stroke-width: 1.9;
 }
 
 @media (max-width: 768px) {
@@ -2284,13 +2462,13 @@ beforeUnmount() {
         height: 12px;
     }
     .breadcrumb-sort-button {
-        width: 28px;
+        width: 40px;
         height: 28px;
         border-radius: 8px;
     }
     .breadcrumb-sort-icon {
-        width: 12px;
-        height: 12px;
+        width: 27px;
+        height: 16px;
     }
 }
 
@@ -2336,25 +2514,83 @@ beforeUnmount() {
 
 /* 搜索区域样式（包含搜索框和筛选按钮） */
 .search-area {
-    margin-left: auto;
-    margin-right: 20px;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 8px;
 }
 @media (max-width: 768px) {
     .search-area {
-        margin-right: 0;
-        margin-left: 0;
-        margin-top: 10px;
+        width: 100%;
         gap: 6px;
     }
 }
 
 /* 搜索卡片样式 */
+.search-icon-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-touch-callout: none;
+    outline: none;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.search-icon-trigger:focus-visible {
+    outline: 2px solid var(--primary-color-accent);
+    outline-offset: 3px;
+    border-radius: 3px;
+}
+
+.search-card:focus-within .search-icon-trigger,
+.search-card.is-settings-open .search-icon-trigger {
+    visibility: visible;
+    pointer-events: auto;
+}
+
+.search-result-menu {
+    min-width: 200px;
+}
+
+.search-result-option {
+    width: 100%;
+    font-family: inherit;
+    text-align: left;
+}
+
+.search-result-settings-title {
+    padding: 6px 12px;
+    margin-bottom: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--el-text-color-secondary);
+}
+
+.search-result-option-icon {
+    width: 16px;
+    margin-right: 8px;
+    flex-shrink: 0;
+}
+
+.search-result-option-check {
+    margin-left: auto;
+    padding-left: 12px;
+    color: var(--primary-color-accent);
+}
+
 .search-card {
     display: flex;
     align-items: center;
+    min-width: 0;
 }
 .search-card :deep(.el-input) {
     background: transparent !important;
@@ -2362,6 +2598,7 @@ beforeUnmount() {
     box-shadow: none !important;
 }
 .search-card :deep(.el-input__wrapper) {
+    min-width: 0;
     padding: 0 14px;
     border-radius: 20px;
     background: var(--glass-bg);
@@ -2375,8 +2612,9 @@ beforeUnmount() {
     width: 280px;
     height: 40px;
     font-size: 1.2em;
+    min-width: 0;
     border: none;
-    transition: width 0.3s;
+    transition: width 0.25s ease;
     background: none;
 }
 
@@ -2399,18 +2637,30 @@ beforeUnmount() {
         padding: 0 12px;
     }
 
+    .search-card {
+        flex: 1;
+    }
+
     .search-card :deep(.el-input__inner) {
-        width: 45vw;
+        width: 100%;
         height: 32px;
         font-size: 1em;
     }
 }
-.search-card :deep(.el-input__inner:focus) {
+.search-card:focus-within :deep(.el-input__inner),
+.search-card.is-settings-open :deep(.el-input__inner) {
     width: 350px;
 }
 @media (max-width: 768px) {
-    .search-card :deep(.el-input__inner:focus) {
-        width: 55vw;
+    .search-card:focus-within :deep(.el-input__inner),
+    .search-card.is-settings-open :deep(.el-input__inner) {
+        width: 100%;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .search-card :deep(.el-input__inner),
+    .search-card :deep(.el-input__inner::placeholder) {
+        transition: none;
     }
 }
 .search-icon {
@@ -2422,12 +2672,13 @@ beforeUnmount() {
     transform: scale(0.8);
     pointer-events: none;
 }
-.search-card:focus-within .search-icon {
+.search-card:focus-within .search-icon,
+.search-card.is-settings-open .search-icon {
     opacity: 1;
     transform: scale(1);
     pointer-events: auto;
 }
-.search-card:focus-within .search-icon:hover {
+.search-icon-trigger:hover .search-icon {
     color: var(--primary-color-accent);
     transform: scale(1.2);
 }
@@ -2443,7 +2694,6 @@ beforeUnmount() {
     flex-direction: column;
     padding: 20px 60px;
     min-height: calc(100vh - 80px);
-    transition: padding-bottom 0.24s ease;
 }
 
 .main-container.has-batch-toolbar {
@@ -2452,8 +2702,8 @@ beforeUnmount() {
 
 @media (max-width: 768px) {
     .main-container {
-        margin-top: 12vh;
-        padding: 16px 10px;
+        margin-top: 0;
+        padding: 8px 10px 16px;
     }
     .main-container.has-batch-toolbar {
         padding-bottom: 86px;
@@ -2476,37 +2726,62 @@ beforeUnmount() {
     cursor: crosshair;
 }
 
-.content.is-drag-selecting :deep(.img-card:hover) {
-    transform: none;
+/* 框选期间由容器接收指针，经过文件时不会触发悬停按钮或视频预览。 */
+.content.is-drag-selecting :deep(.img-card),
+.list-view.is-drag-selecting :deep(.list-item) {
+    pointer-events: none;
 }
 
-.content.is-drag-selecting :deep(.img-card:hover .image-preview),
-.content.is-drag-selecting :deep(.img-card:hover .video-preview),
-.content.is-drag-selecting :deep(.img-card:hover .file-icon),
-.content.is-drag-selecting :deep(.img-card:hover .folder-icon-svg) {
-    transform: none;
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .content :deep(.img-card) {
+        transition: border-color 0.2s ease;
+    }
 }
 
-.content.is-drag-selecting :deep(.image-preview:hover) {
-    opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+    .content :deep(.img-card:hover) {
+        border-color: var(--glass-border-hover);
+    }
 }
 
-.content.is-drag-selecting :deep(.action-btn:hover) {
-    transform: none;
-    background: rgba(255, 255, 255, 0.15);
+.content :deep(.img-card .el-checkbox),
+.list-view :deep(.list-col-checkbox .el-checkbox) {
+    --el-checkbox-input-width: 16px;
+    --el-checkbox-input-height: 16px;
 }
 
-.list-view.is-drag-selecting :deep(.list-item:hover) {
-    background: transparent;
+.content :deep(.img-card .el-checkbox) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 10;
+    width: 36px;
+    height: 36px;
+    margin: 0;
+    justify-content: center;
 }
 
-.list-view.is-drag-selecting :deep(.list-action-btn:hover) {
-    color: var(--el-text-color-regular);
-    background: var(--el-fill-color);
+@media (max-width: 768px) {
+    .content :deep(.img-card .el-checkbox),
+    .list-view :deep(.list-col-checkbox .el-checkbox) {
+        --el-checkbox-input-width: 14px;
+        --el-checkbox-input-height: 14px;
+    }
+
+    .content :deep(.img-card .el-checkbox) {
+        width: 32px;
+        height: 32px;
+    }
 }
 
-.list-view.is-drag-selecting :deep(.list-action-danger:hover) {
-    background: var(--el-fill-color);
+.content :deep(.el-checkbox__inner),
+.list-view :deep(.el-checkbox__inner) {
+    transition: background-color var(--highlight-transition), border-color var(--highlight-transition);
+}
+
+.content :deep(.el-checkbox__inner::after),
+.list-view :deep(.el-checkbox__inner::after) {
+    transition: transform var(--highlight-transition);
 }
 
 /* 空状态样式 */
@@ -2594,11 +2869,6 @@ beforeUnmount() {
 .list-col-checkbox {
     justify-content: center;
     min-width: 40px;
-}
-
-.list-col-checkbox :deep(.el-checkbox) {
-    --el-checkbox-input-width: 16px;
-    --el-checkbox-input-height: 16px;
 }
 
 /* 移动端列表视图 */
@@ -2740,14 +3010,30 @@ beforeUnmount() {
     }
 }
 
-/* 框选选区矩形覆盖层 */
-.drag-select-overlay {
-    position: fixed;
-    background: rgba(24, 144, 255, 0.1);
-    border: 1px solid rgba(24, 144, 255, 0.6);
-    pointer-events: none;
-    z-index: 9999;
-    border-radius: 2px;
+.sort-dropdown-menu {
+    min-width: 205px;
+}
+
+.sort-order-wrapper {
+    padding: 0 12px;
+    text-align: center;
+}
+
+.sort-divider {
+    margin: 8px 0 !important;
+}
+
+.sort-dropdown-menu :deep(.el-dropdown-menu__item) {
+    justify-content: space-between;
+}
+
+.sort-dropdown-menu :deep(.el-dropdown-menu__item.is-selected) {
+    color: var(--primary-color-accent);
+}
+
+.sort-field-check {
+    width: 12px;
+    margin-left: 16px;
 }
 
 </style>

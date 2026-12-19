@@ -1,5 +1,35 @@
 <template>
   <div class="status-panel" v-loading="loading">
+    <!-- 动态问候与系统运行摘要 -->
+    <section
+      class="status-hero"
+      :class="`is-${systemHealthState}`"
+      :aria-label="$t('sysStatus.systemOverview')"
+    >
+      <div class="status-hero-copy">
+        <div class="status-hero-kicker">
+          <span class="system-health-badge" aria-live="polite">
+            <span class="system-health-dot" aria-hidden="true"></span>
+            {{ systemHealthLabel }}
+          </span>
+          <span class="status-hero-date">{{ currentDateLabel }}</span>
+        </div>
+
+        <h1 class="status-hero-title">{{ greetingTitle }}</h1>
+        <p class="status-hero-summary" aria-live="polite">{{ systemStatusSummary }}</p>
+      </div>
+
+      <div class="status-hero-time-card">
+        <span class="status-hero-time-caption">{{ $t('sysStatus.localTime') }}</span>
+        <time
+          class="status-hero-time"
+          :class="{ 'is-visible': clockVisible, 'is-font-ready': clockFontReady }"
+          :datetime="currentTime.toISOString()"
+        >{{ currentTimeLabel }}</time>
+        <span class="status-hero-timezone">{{ timeZoneLabel }}</span>
+      </div>
+    </section>
+
     <!-- 顶部概览卡片 -->
     <div class="overview-cards">
       <div class="overview-card total-files" @click="fetchIndexInfo">
@@ -118,8 +148,10 @@
               >
                 <span class="legend-color" :style="{ background: getChartColor(index) }"></span>
                 <span class="legend-label">{{ channel }}</span>
-                <span class="legend-value">{{ count.toLocaleString() }}</span>
-                <span class="legend-percent">{{ getPercentage(count, indexInfo.totalFiles) }}%</span>
+                <span class="legend-metrics">
+                  <span class="legend-value">{{ count.toLocaleString() }}</span>
+                  <span class="legend-percent">{{ getPercentage(count, indexInfo.totalFiles) }}%</span>
+                </span>
               </div>
             </div>
           </div>
@@ -153,8 +185,10 @@
               >
                 <span class="legend-color" :style="{ background: getTypeChartColor(index) }"></span>
                 <span class="legend-label">{{ status }}</span>
-                <span class="legend-value">{{ count.toLocaleString() }}</span>
-                <span class="legend-percent">{{ getPercentage(count, indexInfo.totalFiles) }}%</span>
+                <span class="legend-metrics">
+                  <span class="legend-value">{{ count.toLocaleString() }}</span>
+                  <span class="legend-percent">{{ getPercentage(count, indexInfo.totalFiles) }}%</span>
+                </span>
               </div>
             </div>
           </div>
@@ -251,7 +285,7 @@
               <el-button 
                 type="primary" 
                 :loading="rebuilding"
-                :disabled="isProcessing"
+                :disabled="isProcessing || dupScanLoading || dupScanDeletingId !== null"
                 @click="rebuildIndex"
                 class="action-btn rebuild-btn"
               >
@@ -264,7 +298,7 @@
               <el-button 
                 type="success" 
                 :loading="backing"
-                :disabled="isProcessing"
+                :disabled="isProcessing || dupScanLoading || dupScanDeletingId !== null"
                 @click="backupData"
                 class="action-btn backup-btn"
               >
@@ -285,7 +319,7 @@
                 <el-button 
                   type="warning" 
                   :loading="restoring"
-                  :disabled="isProcessing"
+                  :disabled="isProcessing || dupScanLoading || dupScanDeletingId !== null"
                   @click="selectRestoreFile"
                   class="action-btn restore-btn"
                 >
@@ -293,6 +327,21 @@
                   {{ restoring ? $t('sysStatus.restoring') : $t('sysStatus.restoreData') }}
                 </el-button>
               </div>
+            </el-tooltip>
+
+            <el-tooltip :content="dupScanSupported ? $t('sysStatus.dupScanTooltip') : $t('sysStatus.dupScanUnsupportedTooltip')" placement="top">
+              <span class="dup-scan-trigger">
+                <el-button
+                  type="primary"
+                  :loading="dupScanLoading"
+                  :disabled="isProcessing || !dupScanSupported || dupScanDeletingId !== null"
+                  @click="scanDuplicates"
+                  class="action-btn dedup-scan-btn"
+                >
+                  <font-awesome-icon icon="copy" />
+                  {{ dupScanLoading ? $t('sysStatus.dupScanScanning') : $t('sysStatus.dupScan') }}
+                </el-button>
+              </span>
             </el-tooltip>
           </div>
         </div>
@@ -377,11 +426,77 @@
         </div>
       </div>
     </div>
+
+    <!-- 重复文件扫描报告 -->
+    <el-dialog
+      v-model="dupScanVisible"
+      :title="$t('sysStatus.dupScanReportTitle')"
+      class="dup-scan-dialog"
+      :close-on-click-modal="dupScanDeletingId === null"
+      :close-on-press-escape="dupScanDeletingId === null"
+      :show-close="dupScanDeletingId === null"
+      width="min(1100px, 94vw)"
+      align-center
+      append-to-body
+    >
+      <div v-if="dupScanReport" class="dup-scan-report">
+        <p class="dup-scan-summary">
+          {{ $t('sysStatus.dupScanSummary', { scanned: dupScanReport.scanned, groups: dupScanReport.duplicateGroups.length, redundant: dupScanReport.redundantCopies }) }}<span v-if="dupScanReport.readErrors.length">{{ $t('sysStatus.dupScanReadErrors', { count: dupScanReport.readErrors.length }) }}</span>
+          <el-tooltip placement="top">
+            <template #content>
+              <ul class="tooltip-help-list">
+                <li>{{ $t('sysStatus.dupScanScopeTip') }}</li>
+                <li>{{ $t('sysStatus.dupScanKeepTip') }}</li>
+                <li>{{ $t('sysStatus.dupScanDeleteTip') }}</li>
+                <li>{{ $t('sysStatus.dupScanPlatformTip') }}</li>
+                <li>{{ $t('sysStatus.dupScanSkippedTip') }}</li>
+              </ul>
+            </template>
+            <font-awesome-icon icon="question-circle" class="inline-help-icon"/>
+          </el-tooltip>
+        </p>
+        <p v-if="dupScanReport.complete === false || dupScanReport.recordErrors.length || dupScanReport.skippedOversized.length" class="dup-scan-incomplete">
+          {{ $t('sysStatus.dupScanIncomplete') }}
+          <span v-if="dupScanReport.chunkErrors.length"> {{ $t('sysStatus.dupScanChunkErrors', { count: dupScanReport.chunkErrors.length }) }}</span>
+          <span v-if="dupScanReport.recordErrors.length"> {{ $t('sysStatus.dupScanRecordErrors', { count: dupScanReport.recordErrors.length }) }}</span>
+          <span v-if="dupScanReport.skippedOversized.length"> {{ $t('sysStatus.dupScanSkipped', { count: dupScanReport.skippedOversized.length }) }}</span>
+          <span v-if="dupScanReport.timedOut">{{ $t('sysStatus.dupScanTimedOut') }}</span>
+          <span v-if="dupScanReport.indexChanged"> {{ $t('sysStatus.dupScanIndexChanged') }}</span>
+        </p>
+        <el-empty v-if="dupScanReport.duplicateGroups.length === 0" :description="$t(dupScanReport.complete ? 'sysStatus.dupScanNone' : 'sysStatus.dupScanNonePartial')"/>
+        <div v-for="group in dupScanReport.duplicateGroups" :key="group.sha256" class="dup-scan-group">
+          <div class="dup-scan-hash">SHA-256: {{ group.sha256 }} {{ $t('sysStatus.dupScanCount', { count: group.count }) }}<el-tag v-if="group.keepTimestampUnknown" type="info" size="small" style="margin-left: 6px;">{{ $t('sysStatus.dupScanKeepUnknownTime') }}</el-tag></div>
+          <el-table :data="[group.keep, ...group.duplicates]" row-key="id" class="dup-scan-table">
+            <el-table-column :label="$t('sysStatus.dupScanRole')" width="110" align="center">
+              <template #default="scope">
+                <el-tag v-if="scope.$index === 0" type="success" size="small">{{ $t('sysStatus.dupScanKeep') }}</el-tag>
+                <el-tag v-else type="danger" size="small">{{ $t('sysStatus.dupScanDuplicate') }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="id" :label="$t('sysStatus.dupScanFileId')" min-width="240" header-align="center" show-overflow-tooltip/>
+            <el-table-column prop="name" :label="$t('sysStatus.dupScanFileName')" min-width="180" header-align="center" show-overflow-tooltip/>
+            <el-table-column prop="channel" :label="$t('sysStatus.dupScanChannel')" width="140" align="center" show-overflow-tooltip/>
+            <el-table-column :label="$t('sysSecurity.operation')" width="110" fixed="right" align="center">
+              <template #default="scope">
+                <el-button
+                  type="danger"
+                  size="small"
+                  :loading="dupScanDeletingId === scope.row.id"
+                  :disabled="dupScanDeletingId !== null || dupScanLoading || isProcessing"
+                  @click="deleteDuplicateFile(group, scope.row)"
+                >{{ $t('dashboard.delete') }}</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <script>
 import fetchWithAuth from '@/utils/fetchWithAuth'
+import { fileManager } from '@/utils/fileManager'
 import packageInfo from '../../../package.json'
 import { Doughnut, Line } from 'vue-chartjs'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Filler } from 'chart.js'
@@ -389,6 +504,7 @@ import IndexRebuilder from '@/utils/indexRebuilder'
 import BackupGenerator from '@/utils/backupGenerator'
 import RestoreProcessor from '@/utils/restoreProcessor'
 import DateRangeCalendar from '@/components/DateRangeCalendar.vue'
+import { isImageFile, isVideoFile } from '@/utils/mimeTypes'
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Filler)
 
@@ -420,9 +536,21 @@ export default {
     return {
       loading: false,
       rebuilding: false,
+      dupScanLoading: false,
+      dupScanSupported: true,
+      dupScanVisible: false,
+      dupScanReport: null,
+      dupScanDeletingId: null,
       backing: false,
       restoring: false,
       indexInfo: {},
+      indexInfoLoaded: false,
+      indexInfoError: false,
+      currentTime: new Date(),
+      clockTimer: null,
+      clockVisible: false,
+      clockFontReady: false,
+      cancelClockFontWait: null,
       version: packageInfo.version, // 从package.json获取版本号
       loadErrors: {
         newest: false,
@@ -461,6 +589,72 @@ export default {
     }
   },
   computed: {
+    currentLocale() {
+      return String(this.$i18n.locale || 'zh-CN')
+    },
+    indexedFileCount() {
+      return Number(this.indexInfo.totalFiles || 0)
+    },
+    uploadChannelCount() {
+      return Object.keys(this.indexInfo.channelStats || {}).length
+    },
+    systemHealthState() {
+      if (this.indexInfoError) return 'attention'
+      if (!this.indexInfoLoaded) return 'checking'
+      return 'healthy'
+    },
+    systemHealthLabel() {
+      return this.$t(`sysStatus.health${this.systemHealthState.charAt(0).toUpperCase()}${this.systemHealthState.slice(1)}`)
+    },
+    greetingTitle() {
+      const hour = this.currentTime.getHours()
+      if (hour < 5) return this.$t('sysStatus.greetingLateNight')
+      if (hour < 11) return this.$t('sysStatus.greetingMorning')
+      if (hour < 14) return this.$t('sysStatus.greetingNoon')
+      if (hour < 18) return this.$t('sysStatus.greetingAfternoon')
+      if (hour < 23) return this.$t('sysStatus.greetingEvening')
+      return this.$t('sysStatus.greetingLateNight')
+    },
+    systemStatusSummary() {
+      if (this.indexInfoError) return this.$t('sysStatus.summaryUnavailable')
+      if (!this.indexInfoLoaded) return this.$t('sysStatus.summaryChecking')
+      if (this.indexedFileCount === 0) return this.$t('sysStatus.summaryEmpty')
+      if (this.uploadChannelCount === 0) {
+        return this.$t('sysStatus.summaryIndexed', {
+          files: this.indexedFileCount.toLocaleString(this.currentLocale)
+        })
+      }
+      return this.$t('sysStatus.summaryHealthy', {
+        files: this.indexedFileCount.toLocaleString(this.currentLocale),
+        channels: this.uploadChannelCount.toLocaleString(this.currentLocale)
+      })
+    },
+    currentDateLabel() {
+      return new Intl.DateTimeFormat(this.currentLocale, {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+        weekday: 'long'
+      }).format(this.currentTime)
+    },
+    currentTimeLabel() {
+      return new Intl.DateTimeFormat(this.currentLocale, {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).format(this.currentTime)
+    },
+    timeZoneLabel() {
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || this.$t('sysStatus.localTimezone')
+      const offsetMinutes = -this.currentTime.getTimezoneOffset()
+      const sign = offsetMinutes >= 0 ? '+' : '-'
+      const absoluteMinutes = Math.abs(offsetMinutes)
+      const hours = Math.floor(absoluteMinutes / 60)
+      const minutes = absoluteMinutes % 60
+      const offset = minutes === 0 ? `UTC${sign}${hours}` : `UTC${sign}${hours}:${String(minutes).padStart(2, '0')}`
+      return `${timeZone} · ${offset}`
+    },
     // 渠道分布图表数据
     channelChartData() {
       const stats = this.indexInfo.channelStats || {}
@@ -713,8 +907,151 @@ export default {
   },
   mounted() {
     this.fetchIndexInfo()
+    this.checkScanCapability()
+    this.prepareClockFont()
+    this.clockTimer = window.setInterval(() => {
+      this.currentTime = new Date()
+    }, 1000)
+  },
+  beforeUnmount() {
+    this.cancelClockFontWait?.()
+    if (this.clockTimer) {
+      window.clearInterval(this.clockTimer)
+      this.clockTimer = null
+    }
   },
   methods: {
+    async checkScanCapability() {
+        // 与后端统一部署判定:仅 501(或 supported:false)判定为不支持;
+        // 网络错/401/旧后端 404 等其余失败不锁定入口(POST 的 501 分支仍会兜底)
+        try {
+            const resp = await fetchWithAuth('/api/manage/dedup/scan', { method: 'GET' });
+            if (resp.status === 501) {
+                this.dupScanSupported = false;
+            } else if (resp.ok) {
+                const body = await resp.json();
+                this.dupScanSupported = body.supported === true;
+            }
+        } catch (e) {
+            // 探测失败不改状态,保留默认可用;真实扫描失败另有错误链
+        }
+    },
+    async scanDuplicates() {
+        if (this.dupScanLoading || this.isProcessing || !this.dupScanSupported || this.dupScanDeletingId !== null) return;
+        this.dupScanLoading = true;
+        try {
+            const response = await fetchWithAuth('/api/manage/dedup/scan', { method: 'POST' });
+            const body = await response.json().catch(() => ({}));
+            if (response.status === 501) {
+                this.dupScanSupported = false;
+                this.$message.warning(this.$t('sysStatus.dupScanUnsupported'));
+                return;
+            }
+            if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+            // 归一化:缺字段的响应(版本错配/代理兜底)不至渲染崩溃
+            if (!Array.isArray(body.duplicateGroups) || !Number.isFinite(body.scanned)
+                || !Number.isFinite(body.redundantCopies) || typeof body.complete !== 'boolean'
+                || body.duplicateGroups.some(group => !group?.keep?.id || !Array.isArray(group.duplicates)
+                    || group.duplicates.some(item => !item?.id))) {
+                throw new Error('unexpected scan response shape');
+            }
+            body.readErrors = Array.isArray(body.readErrors) ? body.readErrors : [];
+            body.recordErrors = Array.isArray(body.recordErrors) ? body.recordErrors : [];
+            body.chunkErrors = Array.isArray(body.chunkErrors) ? body.chunkErrors : [];
+            body.skippedOversized = Array.isArray(body.skippedOversized) ? body.skippedOversized : [];
+            this.dupScanReport = body;
+            this.dupScanVisible = true;
+        } catch (e) {
+            this.$message.error(this.$t('sysStatus.dupScanFailed') + ': ' + (e.message || e));
+        } finally {
+            this.dupScanLoading = false;
+        }
+    },
+
+    async deleteDuplicateFile(group, file) {
+      const report = this.dupScanReport
+      if (this.dupScanDeletingId !== null || this.dupScanLoading || this.isProcessing
+        || !report?.duplicateGroups.includes(group)
+        || ![group.keep, ...group.duplicates].some(item => item.id === file.id)) return
+
+      this.dupScanDeletingId = file.id
+      try {
+        await this.$confirm(
+          this.$t('sysStatus.dupScanDeleteConfirm', { id: file.id }),
+          this.$t('dashboard.deleteConfirmTitle'),
+          {
+            confirmButtonText: this.$t('dashboard.deleteConfirmOk'),
+            cancelButtonText: this.$t('dashboard.deleteConfirmCancel'),
+            type: 'warning'
+          }
+        )
+        // 使用 JSON 传递原始 ID，避免路径中的逗号、百分号等字符被路由重新解释。
+        const response = await fetchWithAuth('/api/manage/delete/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fileIds: [file.id] })
+        })
+        const body = await response.json()
+        if (!response.ok || body.success !== true || !Array.isArray(body.deleted)
+          || !body.deleted.includes(file.id) || !Array.isArray(body.failed) || body.failed.length) {
+          throw new Error(body.error || body.failed?.[0]?.error || this.$t('dashboard.deleteFailed'))
+        }
+
+        const remaining = [group.keep, ...group.duplicates].filter(item => item.id !== file.id)
+        if (remaining.length < 2) {
+          report.duplicateGroups = report.duplicateGroups.filter(item => item !== group)
+        } else {
+          group.keep = remaining[0]
+          group.duplicates = remaining.slice(1)
+          group.count = remaining.length
+          group.keepTimestampUnknown = !Number.isFinite(group.keep.timestamp) || group.keep.timestamp <= 0
+        }
+        report.redundantCopies = report.duplicateGroups.reduce((count, item) => count + item.duplicates.length, 0)
+        fileManager.removeFile(file.id)
+        this.$message.success(this.$t(body.missing?.includes(file.id)
+          ? 'sysStatus.dupScanFileMissing' : 'dashboard.deleteSuccess'))
+        try {
+          // 常规列表读取会合并待处理的索引更新，再刷新系统统计。
+          const refreshed = await fetchWithAuth('/api/manage/list?count=1')
+          if (!refreshed.ok) throw new Error('index refresh failed')
+          await refreshed.json()
+          await this.fetchIndexInfo()
+        } catch {
+          this.$message.warning(this.$t('sysStatus.dupScanStatsRefreshFailed'))
+        }
+      } catch (error) {
+        if (error !== 'cancel' && error !== 'close') {
+          this.$message.error(error?.message || this.$t('dashboard.deleteFailed'))
+        }
+      } finally {
+        this.dupScanDeletingId = null
+      }
+    },
+
+    prepareClockFont() {
+      if (!document.fonts?.load) {
+        this.clockVisible = true
+        return
+      }
+
+      let settled = false
+      // 字体等待独立于状态请求与入场；超时或失败时使用 Arial。
+      const timeout = window.setTimeout(() => reveal(false), 5000)
+      const reveal = ready => {
+        if (settled) return
+        settled = true
+        window.clearTimeout(timeout)
+        this.clockFontReady = ready
+        this.clockVisible = true
+      }
+      this.cancelClockFontWait = () => {
+        settled = true
+        window.clearTimeout(timeout)
+      }
+      document.fonts.load('400 36px "UnidreamLED"', '0123456789:')
+        .then(fonts => reveal(fonts.length > 0))
+        .catch(() => reveal(false))
+    },
     // 获取渠道图表颜色
     getChartColor(index) {
       return this.channelColors[index % this.channelColors.length]
@@ -803,6 +1140,7 @@ export default {
     // 获取索引信息
     async fetchIndexInfo() {
       this.loading = true
+      this.indexInfoError = false
       try {
         const { startDate, endDate } = this.getTrendDateRangeParams()
         const params = new URLSearchParams({
@@ -820,11 +1158,13 @@ export default {
         if (response.ok) {
           const data = await response.json()
           this.indexInfo = data
+          this.indexInfoLoaded = true
         } else {
           throw new Error('API请求失败')
         }
       } catch (error) {
         console.error('获取索引信息失败:', error)
+        this.indexInfoError = true
         this.$message.error(this.$t('sysStatus.fetchIndexFailed'))
       } finally {
         this.loading = false
@@ -1076,8 +1416,7 @@ export default {
     // 检查是否应该显示预览图
     isValidPreview(type, file) {
       if (this.loadErrors[type]) return false
-      if (!file?.metadata?.FileType) return false
-      return file.metadata.FileType.includes('image') || file.metadata.FileType.includes('video')
+      return isImageFile(file) || isVideoFile(file)
     },
     
     // 打开发布页面
@@ -1085,29 +1424,8 @@ export default {
       window.open('https://github.com/MarSeventh/CloudFlare-ImgBed/releases', '_blank')
     },
     
-    // 判断是否为图片文件
-    isImageFile(file) {
-      if (!file) return false
-      // 优先通过 FileType 判断
-      if (file.metadata?.FileType?.includes('image')) return true
-      // 通过文件名后缀判断
-      const fileName = file.metadata?.FileName || file.id || ''
-      const extension = fileName.substring(fileName.lastIndexOf('.') + 1).toLowerCase()
-      const imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'svg', 'ico', 'tiff', 'tif', 'avif', 'heic', 'heif']
-      return imageExtensions.includes(extension)
-    },
-    
-    // 判断是否为视频文件
-    isVideoFile(file) {
-      if (!file) return false
-      // 优先通过 FileType 判断
-      if (file.metadata?.FileType?.includes('video')) return true
-      // 通过文件名后缀判断
-      const fileName = file.metadata?.FileName || file.id || ''
-      const extension = fileName.substring(fileName.lastIndexOf('.') + 1).toLowerCase()
-      const videoExtensions = ['mp4', 'webm', 'ogg', 'avi', 'mov', 'flv', 'wmv', 'mkv', 'm4v', '3gp', 'mpeg', 'mpg']
-      return videoExtensions.includes(extension)
-    },
+    isImageFile,
+    isVideoFile,
     
     // 在新窗口打开文件
     openFileInNewTab(file) {
@@ -1221,10 +1539,222 @@ export default {
 </script>
 
 <style scoped>
+/* 时钟字体仅在系统状态页按需加载。 */
+@font-face {
+  font-family: 'UnidreamLED';
+  src: url('@/assets/fonts/UnidreamLED.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 .status-panel {
-  padding: 20px;
+  --status-section-gap: 30px;
   background: transparent;
   min-height: 100vh;
+}
+
+/* 动态问候与系统运行摘要 */
+.status-hero {
+  --hero-status-color: var(--el-color-success);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 42px;
+  margin-bottom: 8px;
+  padding: 0 12px 34px;
+  color: var(--admin-container-color);
+}
+
+.status-hero::before,
+.status-hero::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.status-hero::before {
+  inset: 0;
+  opacity: 0.34;
+  background-image:
+    radial-gradient(circle at 64% 52%, color-mix(in srgb, var(--primary-color) 9%, transparent), transparent 28%),
+    linear-gradient(color-mix(in srgb, var(--primary-color) 16%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--primary-color) 16%, transparent) 1px, transparent 1px);
+  background-size: auto, 34px 34px, 34px 34px;
+  mask-image: linear-gradient(90deg, transparent 28%, #000 72%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 28%, #000 72%, transparent 100%);
+}
+
+.status-hero::after {
+  width: 150px;
+  height: 150px;
+  top: 50%;
+  right: 31%;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+  filter: blur(20px);
+  transform: translateY(-50%);
+}
+
+.status-hero.is-checking {
+  --hero-status-color: var(--el-color-warning);
+}
+
+.status-hero.is-attention {
+  --hero-status-color: var(--el-color-danger);
+}
+
+.status-hero-copy {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+.status-hero-kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-bottom: 15px;
+}
+
+.system-health-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  color: var(--hero-status-color);
+  background: color-mix(in srgb, var(--hero-status-color) 10%, var(--glass-bg));
+  border: 1px solid color-mix(in srgb, var(--hero-status-color) 24%, var(--glass-border));
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.system-health-dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  background: currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.system-health-dot::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 1px solid currentColor;
+  border-radius: inherit;
+  animation: healthPulse 2s ease-out infinite;
+}
+
+.status-hero-date {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+
+.status-hero-title {
+  margin: 0;
+  color: var(--admin-container-color);
+  font-size: clamp(28px, 3vw, 40px);
+  font-weight: 750;
+  line-height: 1.18;
+  letter-spacing: -0.035em;
+}
+
+.status-hero-summary {
+  max-width: 720px;
+  margin: 12px auto 0;
+  color: var(--el-text-color-secondary);
+  font-size: 14px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.status-hero-time-card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 250px;
+  min-width: 250px;
+  padding: 12px 0 12px 32px;
+  border-left: 1px solid color-mix(in srgb, var(--el-text-color-primary) 10%, transparent);
+  box-sizing: border-box;
+}
+
+.status-hero-time-caption {
+  color: var(--el-text-color-secondary);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.status-hero-time {
+  margin-top: 7px;
+  color: var(--admin-container-color);
+  font-size: clamp(28px, 3vw, 36px);
+  font-family: Arial, sans-serif;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  min-height: 1em;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.status-hero-time.is-visible {
+  opacity: 1;
+}
+
+.status-hero-time.is-font-ready {
+  font-family: 'UnidreamLED', Arial, sans-serif;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-hero-time {
+    transition: none;
+  }
+}
+
+.status-hero-timezone {
+  margin-top: 10px;
+  overflow: hidden;
+  color: var(--el-text-color-secondary);
+  font-size: 10px;
+  line-height: 1.4;
+  opacity: 0.78;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes healthPulse {
+  0% {
+    opacity: 0.8;
+    transform: scale(0.75);
+  }
+  75%, 100% {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .system-health-dot::after {
+    animation: none;
+  }
 }
 
 /* 概览卡片 */
@@ -1232,7 +1762,7 @@ export default {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 20px;
-  margin-bottom: 30px;
+  margin-bottom: var(--status-section-gap);
 }
 
 .overview-card {
@@ -1244,10 +1774,26 @@ export default {
   box-shadow: var(--glass-shadow);
   border: 1px solid var(--glass-border);
   cursor: pointer;
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+  will-change: transform;
 }
 
-.overview-card:hover {
-  box-shadow: var(--glass-shadow);
+.overview-card:hover,
+.overview-card:focus-within {
+  transform: translateY(-5px);
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--el-text-color-primary) 16%, transparent);
+  border-color: color-mix(in srgb, var(--primary-color) 35%, var(--glass-border));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overview-card {
+    transition: box-shadow 0.25s ease, border-color 0.25s ease;
+  }
+
+  .overview-card:hover,
+  .overview-card:focus-within {
+    transform: none;
+  }
 }
 
 .card-icon {
@@ -1293,17 +1839,13 @@ export default {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
-  margin-bottom: 30px;
+  row-gap: var(--status-section-gap);
+  margin-bottom: var(--status-section-gap);
   overflow: visible;
 }
 
-@media (max-width: 768px) {
-  .charts-section {
-    grid-template-columns: 1fr;
-  }
-}
-
 .chart-card {
+  min-width: 0;
   background: var(--glass-bg);
   border-radius: 16px;
   padding: 24px;
@@ -1376,14 +1918,16 @@ export default {
   box-shadow: none;
 }
 
+html.dark .trend-calendar-btn:hover {
+  color: var(--primary-color-accent);
+}
+
 .trend-date-dialog {
-  overflow: visible;
   max-width: calc(100vw - 32px);
   box-sizing: border-box;
 }
 
 .trend-date-dialog :deep(.el-dialog__body) {
-  overflow: visible;
   padding: 16px 24px 24px;
 }
 
@@ -1554,8 +2098,9 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  flex: 1;
-  min-width: 180px;
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .legend-item {
@@ -1566,10 +2111,15 @@ export default {
   background: color-mix(in srgb, var(--el-text-color-primary) 3%, transparent);
   border: 1px solid var(--glass-border);
   border-radius: 8px;
+  transition: transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  will-change: transform;
 }
 
 .legend-item:hover {
-  background: color-mix(in srgb, var(--el-text-color-primary) 3%, transparent);
+  transform: translateY(-2px);
+  background: color-mix(in srgb, var(--primary-color) 8%, var(--glass-bg));
+  border-color: color-mix(in srgb, var(--primary-color) 30%, var(--glass-border));
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--el-text-color-primary) 12%, transparent);
 }
 
 html.dark .legend-item {
@@ -1577,7 +2127,17 @@ html.dark .legend-item {
 }
 
 html.dark .legend-item:hover {
-  background: color-mix(in srgb, var(--el-text-color-primary) 5%, transparent);
+  background: color-mix(in srgb, var(--primary-color) 12%, var(--glass-bg));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .legend-item {
+    transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .legend-item:hover {
+    transform: none;
+  }
 }
 
 .legend-color {
@@ -1589,9 +2149,20 @@ html.dark .legend-item:hover {
 
 .legend-label {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 13px;
+  text-align: left;
   color: var(--admin-container-color);
   font-weight: 500;
+}
+
+.legend-metrics {
+  display: flex;
+  flex-shrink: 0;
+  gap: 10px;
+  margin-left: auto;
+  white-space: nowrap;
 }
 
 .legend-value {
@@ -1610,10 +2181,6 @@ html.dark .legend-item:hover {
 }
 
 /* 操作区域 */
-.actions-section {
-  margin-bottom: 30px;
-}
-
 .action-card {
   background: var(--glass-bg);
   border-radius: 16px;
@@ -1666,13 +2233,82 @@ html.dark .legend-item:hover {
   font-size: 14px;
   transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
   min-width: 150px;
-  width: 150px;
-  height: 48px;
+  width: auto;
+  max-width: 100%;
+  min-height: 48px;
+  height: auto;
   box-shadow: none;
 }
 
+.dup-scan-summary,
+.dup-scan-incomplete {
+  margin: 0 0 12px;
+}
+
+.dup-scan-incomplete {
+  color: var(--el-color-warning);
+}
+
+.dup-scan-group {
+  margin-bottom: 16px;
+}
+
+.dup-scan-hash {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.dup-scan-table {
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: var(--glass-shadow);
+  background-color: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  border: 1px solid var(--glass-border);
+  --el-table-border-color: var(--glass-border);
+  --el-table-header-bg-color: color-mix(in srgb, var(--el-text-color-primary) 4%, var(--el-fill-color-blank));
+  --el-table-tr-bg-color: var(--el-fill-color-blank);
+  --el-table-row-hover-bg-color: color-mix(in srgb, var(--el-text-color-primary) 3%, var(--el-fill-color-blank));
+}
+
+.dup-scan-table :deep(.el-table__cell) {
+  padding: 12px 0;
+}
+
+.dup-scan-table :deep(.el-table__inner-wrapper::before) {
+  display: none;
+}
+
+.dup-scan-table :deep(.el-table__row:last-child td) {
+  border-bottom: none;
+}
+
+.dark .dup-scan-table {
+  --el-table-header-bg-color: color-mix(in srgb, var(--el-text-color-primary) 5%, var(--el-fill-color-blank));
+  --el-table-row-hover-bg-color: color-mix(in srgb, var(--el-text-color-primary) 5%, var(--el-fill-color-blank));
+}
+
+
+
+.dup-scan-report .inline-help-icon {
+  margin-left: 6px;
+  color: var(--el-text-color-secondary);
+  cursor: help;
+}
+
+/* 将提示挂在外层，使禁用按钮也能显示不可用的原因。 */
+.dup-scan-trigger {
+  display: inline-flex;
+  max-width: 100%;
+}
+
 @media (max-width: 768px) {
-  .action-btn {
+  .action-btn,
+  .action-buttons > .dup-scan-trigger {
     flex: 1;
     width: auto;
     min-width: 0;
@@ -1680,20 +2316,27 @@ html.dark .legend-item:hover {
   }
 }
 
+.action-btn :deep(> span) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
 .action-btn .fa-icon {
   margin-right: 8px;
   font-size: 14px;
 }
 
-/* 重建索引：描边按钮(与备份统一) */
-/* 重建索引：蓝色语义(主操作) */
-.rebuild-btn {
+/* 索引重建和重复扫描共用蓝色维护按钮样式。 */
+.rebuild-btn,
+.dedup-scan-btn {
   background: var(--el-fill-color-blank);
   border-color: var(--el-border-color-lighter);
   color: #2563EB;
 }
 
-.rebuild-btn:hover {
+.rebuild-btn:hover,
+.dedup-scan-btn:hover {
   background: #EFF6FF;
   border-color: #93C5FD;
   color: #1D4ED8;
@@ -1726,13 +2369,15 @@ html.dark .legend-item:hover {
 }
 
 /* 深色模式 */
-.dark .rebuild-btn {
+.dark .rebuild-btn,
+.dark .dedup-scan-btn {
   background: var(--el-fill-color-light);
   border-color: var(--el-border-color-lighter);
   color: #60A5FA;
 }
 
-.dark .rebuild-btn:hover {
+.dark .rebuild-btn:hover,
+.dark .dedup-scan-btn:hover {
   background: rgba(59, 130, 246, 0.12);
   border-color: rgba(96, 165, 250, 0.4);
   color: #93C5FD;
@@ -1768,6 +2413,7 @@ html.dark .legend-item:hover {
 
 @media (max-width: 768px) {
   .action-buttons > .el-tooltip,
+  .action-buttons > .dup-scan-trigger,
   .action-buttons > .restore-section,
   .restore-section {
     flex: 1;
@@ -1783,6 +2429,7 @@ html.dark .legend-item:hover {
 
 /* 文件信息区域 */
 .file-info-section {
+  margin-top: var(--status-section-gap);
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 20px;
@@ -1920,8 +2567,22 @@ html.dark .legend-item:hover {
 
 /* 响应式设计 */
 @media (max-width: 768px) {
-  .status-panel {
-    padding: 15px;
+  .status-hero {
+    grid-template-columns: 1fr;
+    gap: 18px;
+    padding: 0 8px 30px;
+  }
+
+  .status-hero-time-card {
+    width: 100%;
+    min-width: 0;
+    padding: 18px 0 0;
+    border-top: 1px solid color-mix(in srgb, var(--el-text-color-primary) 10%, transparent);
+    border-left: 0;
+  }
+
+  .status-hero-time {
+    font-size: 32px;
   }
   
   .overview-cards {
@@ -1930,8 +2591,7 @@ html.dark .legend-item:hover {
   }
   
   .charts-section {
-    grid-template-columns: 1fr;
-    gap: 15px;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .trend-chart-header {
@@ -1994,6 +2654,36 @@ html.dark .legend-item:hover {
     width: 100%;
     min-width: unset;
   }
+}
+
+@media (max-width: 480px) {
+  .status-hero {
+    padding: 0 4px 28px;
+  }
+
+  .status-hero-title {
+    font-size: 27px;
+  }
+
+  .legend-item {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .legend-label {
+    flex-basis: 80px;
+  }
+
+  .legend-metrics {
+    gap: 6px;
+  }
+
+  .legend-value,
+  .legend-percent {
+    min-width: 0;
+  }
+
 }
 
 /* 加载动画 */

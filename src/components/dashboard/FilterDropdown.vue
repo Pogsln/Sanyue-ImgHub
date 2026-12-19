@@ -254,14 +254,13 @@ export default {
 .header-icon {
     font-size: 1.5em;
     cursor: pointer;
-    transition: all 0.3s ease;
+    transition: color 0.3s ease;
     color: var(--admin-container-color);
     outline: none;
 }
 
 .header-icon:hover {
     color: var(--primary-color-accent);
-    transform: scale(1.2);
 }
 
 .filter-badge :deep(.el-badge__content) {
@@ -312,12 +311,16 @@ export default {
     margin-right: 0;
     height: 26px;
     padding: 0 6px;
-    border-radius: 4px;
-    transition: all 0.2s ease;
+    border-radius: 6px;
+    transition: background-color var(--highlight-transition), color var(--highlight-transition);
 }
 
 .filter-options :deep(.el-checkbox:hover) {
-    background: var(--el-fill-color-light);
+    background: color-mix(in srgb, var(--el-text-color-primary) 10%, transparent);
+}
+
+html.dark .filter-options :deep(.el-checkbox:hover) {
+    background: color-mix(in srgb, var(--el-text-color-primary) 14%, transparent);
 }
 
 .filter-options :deep(.el-checkbox__label) {

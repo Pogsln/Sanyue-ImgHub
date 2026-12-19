@@ -34,6 +34,7 @@
                 <span class="filename-start">{{ fileNameStart }}</span>
                 <span class="filename-end">{{ fileNameEnd }}</span>
             </span>
+            <font-awesome-icon v-if="!isFolder && expiresAt !== null" icon="clock" class="list-expiry-icon" :class="`expiry-${expiryState}`" :title="expiryTitle"/>
         </div>
         <!-- 标签 -->
         <div class="list-col list-col-tags">
@@ -111,8 +112,15 @@
 </template>
 
 <script>
+import { useExpiryClock } from '@/utils/dashboard/useExpiryClock';
+import { isImageFile, isVideoFile } from '@/utils/mimeTypes';
+import { formatExpiresAt, getExpiresAt, getExpiryState } from '@/utils/fileExpiry';
+
 export default {
     name: 'FileListItem',
+    setup() {
+        return { expiryNow: useExpiryClock() };
+    },
     props: {
         item: { type: Object, required: true },
         selected: { type: Boolean, default: false },
@@ -126,18 +134,27 @@ export default {
         }
     },
     computed: {
+        expiresAt() {
+            return getExpiresAt(this.item?.metadata);
+        },
+        expiryState() {
+            return getExpiryState(this.expiresAt, this.expiryNow);
+        },
+        expiryTitle() {
+            if (this.expiresAt === null) return '';
+            const time = formatExpiresAt(this.expiresAt, this.$i18n?.locale);
+            if (this.expiryState === 'expired') return `${time} · ${this.$t('fileExpiry.expiredWaiting')}`;
+            return this.$t(this.expiryState === 'soon' ? 'fileExpiry.expiresSoon' : 'fileExpiry.badge', { time });
+        },
         isFolder() {
             // 检查 isFolder 属性或名称以 / 结尾
             return this.item.isFolder || this.item.name?.endsWith('/');
         },
         isVideo() {
-            const name = this.item.name?.toLowerCase() || '';
-            return name.endsWith('.mp4') || name.endsWith('.webm') || name.endsWith('.mov') || name.endsWith('.avi');
+            return isVideoFile(this.item);
         },
         isImage() {
-            const name = this.item.name?.toLowerCase() || '';
-            return name.endsWith('.jpg') || name.endsWith('.jpeg') || name.endsWith('.png') || 
-                   name.endsWith('.gif') || name.endsWith('.webp') || name.endsWith('.svg') || name.endsWith('.bmp');
+            return isImageFile(this.item);
         },
         displayName() {
             if (this.isFolder) {
@@ -212,6 +229,7 @@ export default {
 
 <style scoped>
 .list-item {
+    position: relative;
     display: grid;
     grid-template-columns: 50px 60px minmax(180px, 1fr) 130px 100px 110px 130px 80px 100px 120px;
     content-visibility: auto;
@@ -219,15 +237,24 @@ export default {
     contain-intrinsic-size: 65px;
     padding: 12px 20px;
     align-items: center;
-    transition: background 0.2s ease;
     border-bottom: 1px solid var(--el-border-color-lighter);
     min-width: fit-content;
 }
 .list-item:last-child {
     border-bottom: none;
 }
-.list-item:hover {
+.list-item::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
     background: var(--el-fill-color-light);
+    opacity: 0;
+    transition: opacity var(--highlight-transition);
+    pointer-events: none;
+}
+.list-item:hover::before {
+    opacity: 1;
 }
 .list-col {
     display: flex;
@@ -238,10 +265,6 @@ export default {
     min-width: 40px;
 }
 
-.list-col-checkbox :deep(.el-checkbox) {
-    --el-checkbox-input-width: 16px;
-    --el-checkbox-input-height: 16px;
-}
 .list-col-preview {
     justify-content: center;
     cursor: pointer;
@@ -254,6 +277,18 @@ export default {
 }
 .list-col-name:hover {
     color: var(--primary-color-accent);
+}
+.list-expiry-icon {
+    flex-shrink: 0;
+    margin-left: 6px;
+    font-size: 12px;
+    color: var(--el-color-success);
+}
+.list-expiry-icon.expiry-soon {
+    color: var(--el-color-warning);
+}
+.list-expiry-icon.expiry-expired {
+    color: var(--el-color-danger);
 }
 .filename-ellipsis {
     display: flex;
@@ -392,9 +427,5 @@ export default {
         font-size: 12px;
     }
     .list-col-checkbox { width: 18px; min-width: 18px; }
-    .list-col-checkbox :deep(.el-checkbox) {
-        --el-checkbox-input-width: 14px;
-        --el-checkbox-input-height: 14px;
-    }
 }
 </style>

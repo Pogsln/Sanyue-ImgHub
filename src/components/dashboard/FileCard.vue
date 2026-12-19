@@ -10,6 +10,9 @@
             <div v-if="item.metadata?.ListType === 'White'" class="success-tag">{{ channelTag }}</div>
             <div v-else-if="item.metadata?.ListType === 'Block' || item.metadata?.Label === 'adult'" class="fail-tag">{{ channelTag }}</div>
             <div v-else class="success-tag">{{ channelTag }}</div>
+            <div v-if="expiresAt !== null" class="expiry-tag" :class="`expiry-${expiryState}`" :title="expiryTitle">
+                <font-awesome-icon icon="clock"></font-awesome-icon>
+            </div>
             <div v-if="item.metadata?.Tags && item.metadata?.Tags.length > 0" class="primary-tag">
                 <font-awesome-icon icon="tag" style="margin-right: 3px; font-size: 12px;"></font-awesome-icon>
                 {{ item.metadata.Tags[0] }}
@@ -116,8 +119,15 @@
 </template>
 
 <script>
+import { useExpiryClock } from '@/utils/dashboard/useExpiryClock';
+import { isImageFile, isVideoFile, isAudioFile } from '@/utils/mimeTypes';
+import { formatExpiresAt, getExpiresAt, getExpiryState } from '@/utils/fileExpiry';
+
 export default {
     name: 'FileCard',
+    setup() {
+        return { expiryNow: useExpiryClock() };
+    },
     props: {
         item: { type: Object, required: true },
         selected: { type: Boolean, default: false },
@@ -134,34 +144,29 @@ export default {
         }
     },
     computed: {
+        expiresAt() {
+            return getExpiresAt(this.item?.metadata);
+        },
+        expiryState() {
+            return getExpiryState(this.expiresAt, this.expiryNow);
+        },
+        expiryTitle() {
+            if (this.expiresAt === null) return '';
+            const time = formatExpiresAt(this.expiresAt, this.$i18n?.locale);
+            if (this.expiryState === 'expired') return `${time} · ${this.$t('fileExpiry.expiredWaiting')}`;
+            return this.$t(this.expiryState === 'soon' ? 'fileExpiry.expiresSoon' : 'fileExpiry.badge', { time });
+        },
         channelTag() {
             return this.item.channelTag || '';
         },
         isVideo() {
-            // 先通过 content-type 判断
-            const fileType = this.item.metadata?.FileType?.toLowerCase() || '';
-            if (fileType.includes('video')) return true;
-            // 再通过文件后缀判断
-            const name = this.item.name?.toLowerCase() || '';
-            return name.endsWith('.mp4') || name.endsWith('.webm') || name.endsWith('.mov') || name.endsWith('.avi');
+            return isVideoFile(this.item);
         },
         isAudio() {
-            // 先通过 content-type 判断
-            const fileType = this.item.metadata?.FileType?.toLowerCase() || '';
-            if (fileType.includes('audio')) return true;
-            // 再通过文件后缀判断
-            const name = this.item.name?.toLowerCase() || '';
-            return name.endsWith('.mp3') || name.endsWith('.wav') || name.endsWith('.ogg') || name.endsWith('.flac');
+            return isAudioFile(this.item);
         },
         isImage() {
-            // 先通过 content-type 判断
-            const fileType = this.item.metadata?.FileType?.toLowerCase() || '';
-            if (fileType.includes('image')) return true;
-            // 再通过文件后缀判断
-            const name = this.item.name?.toLowerCase() || '';
-            return name.endsWith('.jpg') || name.endsWith('.jpeg') || name.endsWith('.png') || 
-                   name.endsWith('.gif') || name.endsWith('.webp') || name.endsWith('.svg') || 
-                   name.endsWith('.bmp') || name.endsWith('.avif') || name.endsWith('.heic') || name.endsWith('.heif');
+            return isImageFile(this.item);
         },
         displayName() {
             const fileName = this.item.metadata?.FileName || this.item.name || '';
@@ -230,6 +235,7 @@ export default {
 
 <style scoped>
 .img-card {
+    box-sizing: border-box;
     width: 100%;
     height: 22vh;
     content-visibility: auto;
@@ -243,7 +249,6 @@ export default {
     box-shadow: var(--admin-dashboard-imgcard-shadow);
     overflow: hidden;
     position: relative;
-    transition: transform 0.3s ease;
 }
 /* 顶部标签区柔和遮罩(从顶部往下淡出) */
 .img-card::before {
@@ -262,41 +267,14 @@ export default {
     height: 100%;
     overflow: hidden;
 }
-.img-card :deep(.el-checkbox) {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    transform: scale(1.5);
-    z-index: 10;
-}
-
-.img-card :deep(.el-checkbox__inner) {
-    width: 14px !important;
-    min-width: 14px;
-    height: 14px !important;
-    min-height: 14px;
-    border-radius: 50% !important;
-}
-.img-card:hover {
-    transform: scale(1.05);
-}
 .image-preview, .video-preview {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 0.4s ease, opacity 0.3s ease;
     filter: var(--image-preview-filter);
 }
 .video-preview {
     cursor: pointer;
-}
-.img-card:hover .image-preview,
-.img-card:hover .video-preview,
-.img-card:hover .file-icon {
-    transform: scale(1.03);
-}
-.image-preview:hover {
-    opacity: 0.8;
 }
 .file-short-info {
     position: absolute;
@@ -331,6 +309,23 @@ export default {
     line-height: 1.2;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
+.expiry-tag {
+    --expiry-color: var(--el-color-success);
+    background-color: var(--expiry-color);
+    color: rgba(255, 255, 255, 0.95);
+    border: 1px solid var(--expiry-color);
+    padding: 3px 6px;
+    border-radius: 6px;
+    font-size: 11px;
+    line-height: 1.2;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+.expiry-tag.expiry-soon {
+    --expiry-color: var(--el-color-warning);
+}
+.expiry-tag.expiry-expired {
+    --expiry-color: var(--el-color-danger);
+}
 .primary-tag {
     background-color: rgba(250, 82, 194, 0.6);
     color: rgba(255, 255, 255, 0.95);
@@ -355,7 +350,6 @@ export default {
 .file-icon {
     opacity: 0.6;
     font-size: clamp(40px, 4vw, 64px);
-    transition: transform 0.4s ease;
 }
 .audio-icon {
     color: var(--el-color-primary);
@@ -397,7 +391,7 @@ export default {
     align-items: center;
     opacity: 0;
     transform: translateY(4px);
-    transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: opacity var(--highlight-transition), transform 160ms ease-out;
     pointer-events: none;
 }
 .el-card:hover .action-bar {
@@ -439,16 +433,6 @@ export default {
         height: 148px;
         border-radius: 7px;
         contain-intrinsic-size: 148px;
-    }
-
-    .img-card :deep(.el-checkbox) {
-        top: 6px;
-        right: 6px;
-        transform: scale(1.1);
-    }
-
-    .img-card:hover {
-        transform: none;
     }
 
     .file-short-info {
@@ -528,5 +512,10 @@ export default {
 .error-text {
     font-size: 12px;
     color: var(--el-text-color-secondary);
+}
+@media (prefers-reduced-motion: reduce) {
+    .action-bar {
+        transition: none;
+    }
 }
 </style>

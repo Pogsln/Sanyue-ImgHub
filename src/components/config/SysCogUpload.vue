@@ -1,13 +1,13 @@
 <template>
     <div class="upload-settings" v-loading="loading">
         <!-- 页面标题和操作 -->
+        <h3 class="first-title">
+            {{ $t('sysUpload.title') }}
+            <el-tooltip :content="$t('sysUpload.titleTooltip')" placement="right">
+                <font-awesome-icon icon="question-circle" style="margin-left: 5px; cursor: pointer;"/>
+            </el-tooltip>
+        </h3>
         <div class="page-header">
-            <h3 class="first-title">
-                {{ $t('sysUpload.title') }}
-                <el-tooltip :content="$t('sysUpload.titleTooltip')" placement="right">
-                    <font-awesome-icon icon="question-circle" class="help-icon"/>
-                </el-tooltip>
-            </h3>
             <div class="header-actions">
                 <CustomSelect
                     v-model="channelFilter"
@@ -143,6 +143,10 @@
             </div>
         </div>
 
+        <FileFormatSettings ref="fileFormatSettings" @state-change="uploadRuleStates.fileFormat = $event" />
+        <FileExpirySettings ref="fileExpirySettings" embedded @state-change="uploadRuleStates.fileExpiry = $event" />
+        <FloatingSaveButton :show="uploadRulesReady" :loading="savingUploadRules" :dirty="uploadRulesDirty" @click="saveUploadRules" />
+
         <!-- 添加渠道弹窗 -->
         <el-dialog v-model="showAddDialog" :title="$t('sysUpload.addDialogTitle')" class="channel-dialog" destroy-on-close @closed="resetAddForm">
             <el-form :model="newChannel" label-position="top" ref="addForm" :rules="addRules">
@@ -196,6 +200,15 @@
                             </el-tooltip>
                         </template>
                         <el-input v-model="newChannel.cdnDomain" :placeholder="$t('sysUpload.cdnDomainPlaceholder')"/>
+                    </el-form-item>
+                    <el-form-item>
+                        <template #label>
+                            {{ $t('sysUpload.userAgent') }}
+                            <el-tooltip :content="$t('sysUpload.userAgentTip')" placement="top">
+                                <font-awesome-icon icon="question-circle" class="inline-help-icon"/>
+                            </el-tooltip>
+                        </template>
+                        <el-input v-model="newChannel.userAgent" :placeholder="$t('sysUpload.userAgentPlaceholder')"/>
                     </el-form-item>
                     <el-form-item :label="$t('sysUpload.bucketName')" prop="bucketName">
                         <el-input v-model="newChannel.bucketName" :placeholder="$t('sysUpload.bucketNamePlaceholder')"/>
@@ -324,7 +337,7 @@
 
         <!-- 详情弹窗 -->
         <el-dialog v-model="showDetailDialog" :title="$t('sysUpload.detailDialogTitle', { name: currentChannel?.name || '' })" class="channel-dialog" @closed="resetDetailData">
-            <el-descriptions :column="1" border>
+            <el-descriptions :column="1" border class="channel-details">
                 <el-descriptions-item :label="$t('sysUpload.channelNameDetail')">{{ currentChannel?.name }}</el-descriptions-item>
                 <el-descriptions-item :label="$t('sysUpload.channelTypeDetail')">{{ getChannelTypeLabel(currentChannelType) }}</el-descriptions-item>
                 <el-descriptions-item :label="$t('sysUpload.statusLabel')">
@@ -354,6 +367,7 @@
                     </el-descriptions-item>
                     <el-descriptions-item :label="$t('sysUpload.bucketName')">{{ currentChannel?.bucketName }}</el-descriptions-item>
                     <el-descriptions-item :label="$t('sysUpload.bucketRegion')">{{ currentChannel?.region }}</el-descriptions-item>
+                    <el-descriptions-item :label="$t('sysUpload.userAgent')">{{ currentChannel?.userAgent || $t('sysUpload.notSet') }}</el-descriptions-item>
                     <el-descriptions-item :label="$t('sysUpload.pathStyle')">{{ currentChannel?.pathStyle ? $t('sysUpload.isPathStyle') : $t('sysUpload.isNotPathStyle') }}</el-descriptions-item>
                 </template>
                 <template v-else-if="currentChannelType === 'discord'">
@@ -468,6 +482,15 @@
                             </el-tooltip>
                         </template>
                         <el-input v-model="editChannel.cdnDomain" :placeholder="$t('sysUpload.cdnDomainPlaceholder')"/>
+                    </el-form-item>
+                    <el-form-item>
+                        <template #label>
+                            {{ $t('sysUpload.userAgent') }}
+                            <el-tooltip :content="$t('sysUpload.userAgentTip')" placement="top">
+                                <font-awesome-icon icon="question-circle" class="inline-help-icon"/>
+                            </el-tooltip>
+                        </template>
+                        <el-input v-model="editChannel.userAgent" :placeholder="$t('sysUpload.userAgentPlaceholder')"/>
                     </el-form-item>
                     <el-form-item :label="$t('sysUpload.bucketName')" prop="bucketName">
                         <el-input v-model="editChannel.bucketName" :disabled="editChannel.fixed"/>
@@ -595,14 +618,22 @@
 import fetchWithAuth from '@/utils/fetchWithAuth';
 import ChannelIcon from '@/components/icons/ChannelIcon.vue';
 import CustomSelect from './CustomSelect.vue';
+import FileExpirySettings from './FileExpirySettings.vue';
+import FileFormatSettings from './FileFormatSettings.vue';
+import FloatingSaveButton from '@/components/FloatingSaveButton.vue';
 
 export default {
 components: {
     ChannelIcon,
-    CustomSelect
+    CustomSelect,
+    FileExpirySettings,
+    FileFormatSettings,
+    FloatingSaveButton
 },
 data() {
     return {
+    uploadRuleStates: { fileFormat: {}, fileExpiry: {} },
+    savingUploadRules: false,
     // 渠道类型筛选
     channelFilter: '',
     // 渠道类型列表
@@ -655,6 +686,7 @@ data() {
         // S3
         endpoint: '',
         cdnDomain: '',
+        userAgent: '',
         bucketName: '',
         region: 'auto',
         accessKeyId: '',
@@ -686,6 +718,8 @@ data() {
     };
 },
 computed: {
+    uploadRulesReady() { return Object.values(this.uploadRuleStates).some(state => state.available && !state.loading); },
+    uploadRulesDirty() { return Object.values(this.uploadRuleStates).some(state => state.dirty); },
     // 筛选下拉框选项
     filterOptions() {
         return [
@@ -745,6 +779,23 @@ computed: {
     }
 },
 methods: {
+    async saveUploadRules() {
+        if (this.savingUploadRules) return;
+        this.savingUploadRules = true;
+        let saved = false;
+        try {
+            for (const ref of ['fileFormatSettings', 'fileExpirySettings']) {
+                const section = this.$refs[ref];
+                if (section?.hasUnsavedChanges) {
+                    if (!await section.saveSettings(false)) return;
+                    saved = true;
+                }
+            }
+            if (saved) this.$message.success(this.$t('sysOthers.settingsSaved'));
+        } finally {
+            this.savingUploadRules = false;
+        }
+    },
     // 卡片光斑跟随鼠标
     handleCardMouseMove(event, channelType, index) {
         const card = event.currentTarget;
@@ -837,6 +888,7 @@ methods: {
         this.currentChannelIndex = index;
         const channel = this.getChannelList(type)[index];
         this.editChannel = JSON.parse(JSON.stringify(channel));
+        if (type === 's3') this.editChannel.userAgent = channel.userAgent || '';
         if (type === 'webdav') {
             this.editChannel.headersText = this.headersToText(this.editChannel.headers);
             this.editChannel.createDirectory = this.editChannel.createDirectory !== false;
@@ -858,7 +910,7 @@ methods: {
             type: '', name: '', enabled: true,
             botToken: '', chatId: '', proxyUrl: '',
             endpoint: '', bucketName: '', region: 'auto',
-            accessKeyId: '', secretAccessKey: '', pathStyle: false,
+            accessKeyId: '', secretAccessKey: '', pathStyle: false, userAgent: '',
             quota: { enabled: false, limitGB: 10, threshold: 95 },
             channelId: '', isNitro: false,
             repo: '', token: '', isPrivate: false,
@@ -887,6 +939,7 @@ methods: {
             proxyUrl: '',
             endpoint: '',
             cdnDomain: '',
+            userAgent: '',
             bucketName: '',
             region: 'auto',
             accessKeyId: '',
@@ -948,6 +1001,7 @@ methods: {
                 Object.assign(newChannelData, {
                     endpoint: this.newChannel.endpoint,
                     cdnDomain: this.newChannel.cdnDomain,
+                    userAgent: (this.newChannel.userAgent || '').trim(),
                     bucketName: this.newChannel.bucketName,
                     region: this.newChannel.region,
                     accessKeyId: this.newChannel.accessKeyId,
@@ -1001,6 +1055,7 @@ methods: {
             const originalName = settings.channels[currentIndex]?.name || this.editChannel.name;
 
             const editedChannel = { ...this.editChannel, name: originalName };
+            if (this.currentChannelType === 's3') editedChannel.userAgent = (editedChannel.userAgent || '').trim();
             if (this.currentChannelType === 'webdav') {
                 const headers = this.parseHeadersText(editedChannel.headersText);
                 if (headers === null) {
@@ -1252,7 +1307,6 @@ mounted() {
 
 <style scoped>
 .upload-settings {
-    padding: 20px;
     min-height: 500px;
     overflow-x: hidden;
 }
@@ -1260,9 +1314,9 @@ mounted() {
 /* 页面头部 */
 .page-header {
     display: flex;
-    justify-content: space-between;
+    justify-content: flex-end;
     align-items: center;
-    margin-bottom: 24px;
+    margin-bottom: 20px;
     flex-wrap: wrap;
     gap: 12px;
 }
@@ -1271,15 +1325,9 @@ mounted() {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 0;
-    font-size: 20px;
-    font-weight: 600;
-}
-
-.help-icon {
-    cursor: pointer;
-    color: var(--el-text-color-secondary);
-    font-size: 14px;
+    margin-bottom: 20px;
+    padding-bottom: 12px;
+    border-bottom: 2px solid var(--el-color-primary-light-7);
 }
 
 .inline-warning-icon {
@@ -1641,10 +1689,6 @@ mounted() {
 
 /* 移动端适配 */
 @media (max-width: 768px) {
-    .upload-settings {
-        padding: 12px;
-    }
-
     .page-header {
         flex-direction: column;
         align-items: flex-start;
@@ -1663,6 +1707,20 @@ mounted() {
 }
 
 /* 弹窗响应式宽度 */
+:deep(.channel-details .el-descriptions__table) {
+    table-layout: fixed;
+    width: 100%;
+}
+
+:deep(.channel-details .el-descriptions__label) {
+    width: 34%;
+}
+
+:deep(.channel-details .el-descriptions__cell) {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
 :deep(.channel-dialog) {
     width: 600px !important;
     max-width: 90vw !important;

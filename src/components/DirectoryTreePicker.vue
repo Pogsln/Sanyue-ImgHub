@@ -274,7 +274,7 @@ export default {
     height: 44px;
     padding: 0 8px;
     border-radius: 8px;
-    transition: all 0.2s ease;
+    transition: background-color var(--highlight-transition), color var(--highlight-transition);
 }
 
 .directory-tree :deep(.el-tree-node__content:hover) {
@@ -297,6 +297,10 @@ export default {
 .tree-node.is-current {
     color: var(--el-color-primary);
     font-weight: 500;
+}
+
+html.dark .tree-node.is-current .node-label {
+    color: var(--primary-color-accent);
 }
 
 .folder-icon {
@@ -348,8 +352,6 @@ export default {
 <style>
 .directory-tree-popover {
     padding: 0 !important;
-    border-radius: 12px !important;
-    box-shadow: var(--el-box-shadow-light) !important;
 }
 
 /* 加速 popover 动画 */

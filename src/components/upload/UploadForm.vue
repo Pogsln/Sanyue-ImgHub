@@ -8,6 +8,8 @@
         ></textarea>
         <div 
             class="upload-card-wrapper"
+            data-entry="up"
+            data-entry-group="upload-content"
             @mousemove="handleUploadCardMouseMove"
             @mouseleave="handleUploadCardMouseLeave"
             @drop.capture.stop.prevent="handleDrop"
@@ -47,6 +49,10 @@
                         </button>
                     </el-tooltip>
                 </div>
+                <div v-if="expiryHint" class="upload-expiry-hint" :class="{'upload-list-busy': fileList.length}">
+                    <font-awesome-icon icon="clock" />
+                    <span>{{ expiryHint }}</span>
+                </div>
             </el-upload>
             <input
                 ref="folderInput"
@@ -58,7 +64,12 @@
                 @change="handleFolderSelection"
             />
         </div>
-        <div v-if="uploadMethod === 'paste'" class="upload-card">
+        <div
+            v-if="uploadMethod === 'paste'"
+            class="upload-card"
+            data-entry="up"
+            data-entry-group="upload-content"
+        >
             <el-card 
                 class="paste-card"
                 :class="{'is-uploading': uploading, 'upload-card-busy': fileList.length}"
@@ -107,7 +118,13 @@
                 </div>
             </el-card>
         </div>
-        <el-card class="upload-list-card" :class="{'upload-list-busy': fileList.length}">
+        <el-card
+            class="upload-list-card"
+            :class="{'upload-list-busy': fileList.length}"
+            data-entry="up"
+            data-entry-group="upload-content"
+            data-entry-fade="self"
+        >
             <div class="upload-list-container">
                 <el-scrollbar @scroll="handleScroll" ref="scrollContainer">
                     <div class="upload-list-dashboard" :class="{ 'list-scrolled': listScrolled }">
@@ -119,9 +136,29 @@
                         <div class="upload-list-dashboard-action">
                             <div class="modern-action-group">
                                 <el-tooltip :disabled="disableTooltip" :content="$t('upload.copyAll')" placement="top" :show-after="1000">
-                                    <button class="modern-action-btn modern-action-btn-copy" @click="copyAll">
-                                        <font-awesome-icon icon="copy" />
-                                    </button>
+                                    <el-dropdown trigger="hover" @command="copyAll">
+                                        <button
+                                            type="button"
+                                            class="modern-action-btn modern-action-btn-copy"
+                                            :aria-label="`${$t('upload.copyAll')} (${defaultCopyFormat.label})`"
+                                            @click="copyAll()"
+                                        >
+                                            <font-awesome-icon icon="copy" />
+                                            <span class="copy-format-badge" aria-hidden="true">{{ defaultCopyFormat.initial }}</span>
+                                        </button>
+                                        <template #dropdown>
+                                            <el-dropdown-menu class="modern-dropdown-menu">
+                                                <el-dropdown-item
+                                                    v-for="format in alternativeCopyFormats"
+                                                    :key="format.value"
+                                                    :command="format.value"
+                                                >
+                                                    <font-awesome-icon :icon="format.icon" class="copy-format-icon" aria-hidden="true" />
+                                                    {{ format.label }}
+                                                </el-dropdown-item>
+                                            </el-dropdown-menu>
+                                        </template>
+                                    </el-dropdown>
                                 </el-tooltip>
                                 <el-tooltip :disabled="disableTooltip" :content="$t('upload.retryFailed')" placement="top" :show-after="1000">
                                     <el-dropdown>
@@ -175,7 +212,11 @@ import axios from '@/utils/axios'
 import * as imageConversion from 'image-conversion'
 import { mapGetters } from 'vuex'
 import { buildFileUrls, updateFileListUrls, getUrlByFormat } from '@/utils/upload/urlBuilder'
+import { isUploadFormatError } from '@/utils/upload/fileFormat'
 import { computeSha256 } from '@/utils/upload/sha256'
+import { expireQuery } from '@/utils/fileExpiry'
+import { isAnimatedImage } from '@/utils/upload/animatedImage'
+import { ensureFileType, getFileExtension, getFileTypeCategory, normalizeMimeType, resolveFileType } from '@/utils/mimeTypes'
 import {
     collectFilesFromDataTransferItems,
     filesToUploadEntries,
@@ -183,6 +224,13 @@ import {
     joinUploadFolder
 } from '@/utils/upload/directoryTraversal'
 import UploadFileItem from '@/components/upload/UploadFileItem.vue'
+
+const COPY_FORMATS = [
+    { value: 'url', label: 'URL', initial: 'U', icon: 'link' },
+    { value: 'md', label: 'Markdown', initial: 'M', icon: 'code' },
+    { value: 'html', label: 'HTML', initial: 'H', icon: 'code-branch' },
+    { value: 'ubb', label: 'BBCode', initial: 'B', icon: 'quote-right' }
+]
 
 export default {
 name: 'UploadForm',
@@ -264,6 +312,17 @@ props: {
         type: Boolean,
         default: false,
         required: false
+    },
+    // 文件有效期选项，为空时不发送（由后端使用默认值）
+    expire: {
+        type: String,
+        default: '',
+        required: false
+    },
+    expiryHint: {
+        type: String,
+        default: '',
+        required: false
     }
 },
 data() {
@@ -330,6 +389,12 @@ computed: {
     ...mapGetters([
         'storeAutoReUpload'
     ]),
+    defaultCopyFormat() {
+        return COPY_FORMATS.find(format => format.value === this.selectedUrlForm) || COPY_FORMATS[0]
+    },
+    alternativeCopyFormats() {
+        return COPY_FORMATS.filter(format => format.value !== this.defaultCopyFormat.value)
+    },
     uploadSuccessCount() {
         return this.fileList.filter(item => item.status === 'done' || item.status === 'success').length
     },
@@ -585,7 +650,8 @@ methods: {
                 (this.channelName ? '&channelName=' + encodeURIComponent(this.channelName) : '') +
                 '&uploadNameType=' + uploadNameType + 
                 '&autoRetry=' + autoRetry + 
-                '&uploadFolder=' + encodeURIComponent(targetUploadFolder),
+                '&uploadFolder=' + encodeURIComponent(targetUploadFolder) +
+                expireQuery(this.expire),
             method: 'post',
             data: formData,
             withAuthCode: true,
@@ -671,6 +737,7 @@ methods: {
                     '&uploadNameType=' + uploadNameType + 
                     '&autoRetry=' + autoRetry + 
                     '&uploadFolder=' + encodeURIComponent(targetUploadFolder) +
+                    expireQuery(this.expire) +
                     '&initChunked=true',
                 method: 'post',
                 data: initFormData,
@@ -697,6 +764,7 @@ methods: {
             let nextChunkIndex = 0
             let hasError = false
             let errorMsg = ''
+            let uploadError = null
             let isCancelled = false // 标记是否被取消
 
             const uploadChunk = async (chunkIndex) => {
@@ -743,6 +811,10 @@ methods: {
                         })
                         return // Success
                     } catch (err) {
+                        if (isUploadFormatError(err)) {
+                            hasError = true
+                            throw err
+                        }
                         // 如果是取消操作，直接返回
                         if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
                             isCancelled = true
@@ -774,6 +846,7 @@ methods: {
                             if (!isCancelled) {
                                 hasError = true
                                 errorMsg = e.message
+                                if (isUploadFormatError(e) || !uploadError) uploadError = e
                             }
                             break
                         }
@@ -790,7 +863,7 @@ methods: {
             }
 
             if (hasError) {
-                throw new Error(errorMsg || this.$t('uploadForm.uploadError'))
+                throw uploadError || new Error(errorMsg || this.$t('uploadForm.uploadError'))
             }
 
             // 第三步：所有分块上传完成，发送合并请求
@@ -818,6 +891,7 @@ methods: {
                     '&uploadNameType=' + uploadNameType + 
                     '&autoRetry=' + autoRetry + 
                     '&uploadFolder=' + encodeURIComponent(targetUploadFolder) +
+                    expireQuery(this.expire) +
                     '&chunked=true&merge=true',
                 method: 'post',
                 data: mergeFormData,
@@ -903,8 +977,8 @@ methods: {
             // 对上传渠道为外链的，不修改链接
             const uploadChannel = fileItem.uploadChannel || this.uploadChannel
             if (uploadChannel !== 'external') {
-                // 从response.data[0].src中去除/file/前缀
-                const srcID = response.data[0].src.replace('/file/', '')
+                const result = Array.isArray(response.data) ? response.data[0] : response.data
+                const srcID = result.src.replace('/file/', '')
                 fileItem.url = `${window.location.protocol}//${window.location.host}/file/` + srcID
                 const urls = buildFileUrls(srcID, file.name, this.rootUrl)
                 Object.assign(fileItem, urls)
@@ -937,7 +1011,7 @@ methods: {
                 name: fileItem.name,
                 url: fileItem.finalURL,
                 time: Date.now(),
-                type: fileItem.name.split('.').pop().toLowerCase()
+                type: fileItem.type || resolveFileType(fileItem.name)
             }
             history.push(newRecord)
             localStorage.setItem('uploadHistory', JSON.stringify(history))
@@ -949,11 +1023,13 @@ methods: {
         const fileItem = this.fileList.find(item => item.uid === file.uid)
         if (!fileItem) return // 文件已被删除
         
-        this.$message.error(this.$t('uploadForm.uploadFailed', { name: this.truncateFilename(file.name) }))
+        const formatBlocked = isUploadFormatError(err)
+        this.$message.error(this.$t(formatBlocked ? 'uploadForm.formatNotAllowed' : 'uploadForm.uploadFailed', { name: this.truncateFilename(file.name) }))
         fileItem.status = 'exception'
+        fileItem.formatBlocked = formatBlocked
         
         // 如果开启了自动重试，安排自动重试
-        if (this.autoReUpload) {
+        if (this.autoReUpload && !formatBlocked) {
             this.scheduleAutoRetry();
         }
         // 注意：并发控制的 onUploadComplete 已在各上传方法的 finally 中调用
@@ -968,13 +1044,17 @@ methods: {
         this.$message({ type: 'success', message: this.$t('uploadForm.copySuccess') })
     },
     beforeUpload(file) {
+        file = ensureFileType(file)
+        const originalSize = file.size
         return new Promise(async (resolve, reject) => {
             let processedFile = file
+            let convertedToWebp = false
+            const preserveAnimation = await isAnimatedImage(file)
             
             // WebP 转换：在压缩之前进行
             // 条件：1.开启WebP转换 2.文件类型为图片 3.不是WebP/GIF/SVG格式
-            const canConvertToWebp = this.convertToWebp && 
-                file.type.includes('image') && 
+            const canConvertToWebp = !preserveAnimation && this.convertToWebp &&
+                getFileTypeCategory(file.type) === 'image' &&
                 !file.type.includes('webp') && 
                 !file.type.includes('gif') && 
                 !file.type.includes('svg')
@@ -984,6 +1064,7 @@ methods: {
                     const convertedFile = await this.convertImageToWebp(file)
                     if (convertedFile) {
                         processedFile = convertedFile
+                        convertedToWebp = normalizeMimeType(convertedFile.type) === 'image/webp'
                         console.log(`WebP转换成功: ${file.name} -> ${convertedFile.name}, 大小: ${(file.size/1024).toFixed(1)}KB -> ${(convertedFile.size/1024).toFixed(1)}KB`)
                     }
                 } catch (err) {
@@ -992,8 +1073,8 @@ methods: {
                 }
             }
             
-            // 客户端压缩条件：1.文件类型为图片 2.开启客户端压缩，且文件大小大于压缩阈值
-            const needCustomCompress = processedFile.type.includes('image') && this.customerCompress && processedFile.size / 1024 / 1024 > this.compressBar
+            // 动图保留原文件；静态图片超过阈值时按设置压缩。
+            const needCustomCompress = !preserveAnimation && getFileTypeCategory(processedFile.type) === 'image' && this.customerCompress && processedFile.size / 1024 / 1024 > this.compressBar
             const isLtLim = processedFile.size / 1024 / 1024 <= 1024 || this.uploadChannel !== 'telegram'
 
             const pushFileToQueue = (file, serverCompress) => {
@@ -1001,6 +1082,10 @@ methods: {
                 this.fileList.push({
                     uid: file.uid,
                     name: file.uploadRelativePath || file.name,
+                    type: file.type,
+                    size: file.size,
+                    originalSize,
+                    convertedToWebp: convertedToWebp && normalizeMimeType(file.type) === 'image/webp',
                     url: fileUrl,
                     finalURL: '',
                     mdURL: '',
@@ -1031,7 +1116,7 @@ methods: {
                     this.copyUploadPath(processedFile, newFile)
 
                     //开启服务端压缩条件：1.开启服务端压缩 2.文件大小小于10MB 3.上传渠道为Telegram
-                    const needServerCompress = this.serverCompress && newFile.size / 1024 / 1024 < 10 && this.uploadChannel === 'telegram'
+                    const needServerCompress = !preserveAnimation && this.serverCompress && newFile.size / 1024 / 1024 < 10 && this.uploadChannel === 'telegram'
 
                     pushFileToQueue(newFile, needServerCompress)
                 }).catch((err) => {
@@ -1042,7 +1127,7 @@ methods: {
                 this.uploading = true
                 
                 // 开启服务端压缩条件：1.上传渠道为Telegram 2.开启服务端压缩 3.如果为图片，则文件大小小于10MB，否则不限制大小
-                const needServerCompress = this.uploadChannel === 'telegram' && this.serverCompress && (processedFile.type.includes('image') ? processedFile.size / 1024 / 1024 < 10 : true)
+                const needServerCompress = !preserveAnimation && this.uploadChannel === 'telegram' && this.serverCompress && (getFileTypeCategory(processedFile.type) === 'image' ? processedFile.size / 1024 / 1024 < 10 : true)
                 pushFileToQueue(processedFile, needServerCompress)
             } else {
                 this.$message.error(this.$t('uploadForm.fileTooLarge', { name: processedFile.name }))
@@ -1056,10 +1141,10 @@ methods: {
             fileItem.progreess = event.percent
         }
     },
-    copyAll() {
+    copyAll(format = this.selectedUrlForm) {
         const urls = this.fileList
             .filter(item => item.status === 'done' || item.status === 'success')
-            .map(item => getUrlByFormat(item, this.selectedUrlForm))
+            .map(item => getUrlByFormat(item, format))
             .join('\n')
         navigator.clipboard.writeText(urls)
         this.$message({ type: 'success', message: this.$t('uploadForm.copyAllSuccess') })
@@ -1283,7 +1368,7 @@ methods: {
                                 if (fileName === '') {
                                     // 获取文件后缀
                                     const url = new URL(text);
-                                    let extension = url.pathname.split('.').pop();
+                                    let extension = getFileExtension(url.pathname);
                                     // 未能从URL提取有效后缀，使用bin作为默认后缀
                                     if (!extension || extension === '' || extension.length > 10) {
                                         extension = 'bin';
@@ -1329,8 +1414,9 @@ methods: {
     },
     retryError() {
         if (this.exceptionList.length > 0) {
-            this.retryFailedFiles(this.exceptionList);
+            const filesToRetry = [...this.exceptionList]
             this.exceptionList = []
+            this.retryFailedFiles(filesToRetry, true)
         } else {
             this.$message({
                 type: 'info',
@@ -1349,11 +1435,24 @@ methods: {
             this.scheduleAutoRetry();
         }
     },
-    retryFailedFiles(files) {
+    retryFailedFiles(files, isManualRetry = false) {
         files.forEach(file => {
-            const retryCount = file.retryCount || 0;
-            if (retryCount < this.maxRetryCount) {
-                file.retryCount = retryCount + 1;
+            const fileItem = this.fileList.find(item => item.uid === file.file.uid)
+            if (!fileItem) return
+
+            // 手动重试开启一轮新的尝试，不受上一轮自动重试次数限制
+            if (isManualRetry) {
+                fileItem.retryCount = 0
+                fileItem.formatBlocked = false
+            } else if (fileItem.formatBlocked) {
+                this.exceptionList.push(file)
+                return
+            }
+
+            const retryCount = fileItem.retryCount || 0;
+            if (isManualRetry || retryCount < this.maxRetryCount) {
+                if (!isManualRetry) fileItem.retryCount = retryCount + 1
+                fileItem.progreess = 0
                 this.uploadFile({ 
                     file: file.file, 
                     onProgress: (evt) => this.handleProgress(evt), 
@@ -1361,6 +1460,9 @@ methods: {
                     onError: (error, file) => this.handleError(error, file) 
                 });
             } else {
+                // 达到自动重试上限后保留失败请求，供用户手动重试
+                fileItem.status = 'exception'
+                this.exceptionList.push(file)
                 this.$message({
                     type: 'warning',
                     message: this.$t('uploadForm.maxRetryReached', { name: file.name, max: this.maxRetryCount })
@@ -1416,7 +1518,7 @@ methods: {
             file.onProgress({ percent: 10, file: file.file });
             console.log('Getting LFS upload URL...');
             const uploadInfoRes = await axios({
-                url: '/upload/huggingface/getUploadUrl',
+                url: '/upload/huggingface/getUploadUrl' + expireQuery(this.expire, '?'),
                 method: 'post',
                 data: {
                     fileSize: file.file.size,
@@ -1478,7 +1580,7 @@ methods: {
             file.onProgress({ percent: 95, file: file.file });
             console.log('Committing file...');
             const commitRes = await axios({
-                url: '/upload/huggingface/commitUpload',
+                url: '/upload/huggingface/commitUpload' + expireQuery(this.expire, '?'),
                 method: 'post',
                 data: {
                     fullId: uploadInfo.fullId,
@@ -1498,11 +1600,7 @@ methods: {
             }
 
             console.log('Upload complete:', commitRes.data);
-            // 转换响应格式以匹配 handleSuccess 期望的格式
-            const formattedResponse = {
-                data: [{ src: commitRes.data.src }]
-            };
-            file.onSuccess(formattedResponse, file.file);
+            file.onSuccess(commitRes, file.file);
 
         } catch (err) {
             // 如果是取消操作，不加入异常列表
@@ -1773,6 +1871,24 @@ beforeDestroy() {
     min-width: 0;
 }
 
+/* 图标随文字排版：窄屏换行时仍紧贴第一行文字，整体居中 */
+.upload-expiry-hint {
+    margin-top: 6px;
+    padding: 0 12px;
+    font-size: 12px;
+    line-height: 1.5;
+    text-align: center;
+    color: var(--el-text-color-secondary);
+}
+
+.upload-expiry-hint svg {
+    margin-right: 6px;
+}
+
+.upload-expiry-hint.upload-list-busy {
+    display: none;
+}
+
 .folder-upload-icon-button {
     display: inline-flex;
     flex: 0 0 auto;
@@ -1883,7 +1999,7 @@ beforeDestroy() {
     align-items: center;
     height: var(--upload-card-height);
     border-radius: 15px;
-    border: 1px solid var(--glass-border);
+    border: var(--el-upload-dragger-border);
     opacity: 0.7;
     background-color: var(--glass-bg);
     backdrop-filter: blur(20px) saturate(1.4);
@@ -1891,16 +2007,19 @@ beforeDestroy() {
     box-shadow: var(--glass-shadow);
     transition: height 0.3s ease, opacity 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease;
 }
-:deep(.el-upload:focus .el-upload-dragger) {
+:deep(.el-upload:focus .el-upload-dragger),
+:deep(.el-upload:focus-within .el-upload-dragger) {
     border-color: var(--glass-border-hover);
 }
 :deep(.el-upload-dragger:hover) {
-    opacity: 0.7;
-    box-shadow: var(--glass-shadow);
+    opacity: 0.8;
+    border-color: var(--glass-border-hover);
+    box-shadow: var(--el-upload-dragger-hover-box-shadow);
 }
 :deep(.el-upload-dragger.is-dragover) {
-    opacity: 0.7;
-    box-shadow: var(--glass-shadow);
+    opacity: 0.8;
+    border-color: var(--glass-border-hover);
+    box-shadow: var(--el-upload-dragger-hover-box-shadow);
 }
 .is-uploading :deep(.el-upload-dragger) {
     border-color: transparent !important;
@@ -2368,7 +2487,7 @@ html.dark .el-upload__text :deep(em) {
 :deep(.el-upload-dragger::before) {
     content: '';
     position: absolute;
-    inset: 0;
+    inset: -200px;
     pointer-events: none;
     background-image:
         radial-gradient(2px 2px at 10% 10%, var(--upload-card-effect-color, #2563EB) 50%, transparent 0),
@@ -2382,6 +2501,7 @@ html.dark .el-upload__text :deep(em) {
         radial-gradient(2px 2px at 90% 10%, var(--upload-card-effect-color, #2563EB) 50%, transparent 0),
         radial-gradient(2px 2px at 15% 70%, var(--upload-card-effect-color, #2563EB) 50%, transparent 0);
     background-size: 200px 200px;
+    --star-travel: 200px;
     opacity: 0;
     z-index: 0;
     transition: opacity 0.6s ease;
@@ -2391,7 +2511,7 @@ html.dark .el-upload__text :deep(em) {
 :deep(.el-upload-dragger::after) {
     content: '';
     position: absolute;
-    inset: 0;
+    inset: -150px;
     pointer-events: none;
     background-image:
         radial-gradient(3px 3px at 15% 15%, var(--upload-card-effect-color, #2563EB) 50%, transparent 0),
@@ -2400,6 +2520,7 @@ html.dark .el-upload__text :deep(em) {
         radial-gradient(2.5px 2.5px at 35% 65%, var(--upload-card-effect-color, #2563EB) 50%, transparent 0),
         radial-gradient(2.5px 2.5px at 65% 35%, var(--upload-card-effect-color, #2563EB) 50%, transparent 0);
     background-size: 150px 150px;
+    --star-travel: 150px;
     opacity: 0;
     z-index: 0;
     transition: opacity 0.6s ease;
@@ -2407,22 +2528,30 @@ html.dark .el-upload__text :deep(em) {
 
 .upload-card:hover :deep(.el-upload-dragger::before) {
     opacity: 0.3;
-    animation: starScroll 60s linear infinite;
+    animation: starScroll 120s linear infinite;
 }
 
 .upload-card:hover :deep(.el-upload-dragger::after) {
     opacity: 0.6;
-    animation: starScroll 40s linear infinite, starPulse 4s ease-in-out infinite;
+    animation: starScroll 60s linear infinite, starPulse 4s ease-in-out infinite;
 }
 
 @keyframes starScroll {
-    from { background-position: 0 0; }
-    to { background-position: 100px 100px; }
+    /* 使用合成位移代替逐帧重绘背景，移动完整纹理周期以衔接循环。 */
+    from { transform: translate(0, 0); }
+    to { transform: translate(var(--star-travel), var(--star-travel)); }
 }
 
 @keyframes starPulse {
     0%, 100% { opacity: 0.6; }
     50% { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .upload-card:hover :deep(.el-upload-dragger::before),
+    .upload-card:hover :deep(.el-upload-dragger::after) {
+        animation: none;
+    }
 }
 
 /* ============================================
@@ -2499,6 +2628,16 @@ html.dark .el-upload__text :deep(em) {
     color: var(--upload-action-copy-color);
 }
 
+.copy-format-badge {
+    position: absolute;
+    right: 3px;
+    bottom: 2px;
+    font-size: 8px;
+    font-weight: 700;
+    line-height: 10px;
+    pointer-events: none;
+}
+
 .modern-action-btn-retry {
     color: var(--upload-action-retry-color);
 }
@@ -2514,6 +2653,12 @@ html.dark .el-upload__text :deep(em) {
 }
 
 /* Dropdown Menu Styles */
+.copy-format-icon {
+    width: 16px;
+    margin-right: 8px;
+    flex-shrink: 0;
+}
+
 .modern-dropdown-item-content {
     display: flex;
     align-items: center;
@@ -2597,6 +2742,37 @@ html.dark .el-upload__text :deep(em) {
     /* 操作组保持完整不被压缩 */
     .upload-list-dashboard-action {
         flex-shrink: 0;
+    }
+}
+
+/* 可用高度较小的桌面视口：让收缩列表与内部工具栏保持舒适留白。 */
+@media (min-width: 769px) and (max-height: 1050px) {
+    .upload-list-dashboard {
+        padding: 0 12px;
+    }
+
+    .modern-action-group,
+    .upload-list-dashboard-title {
+        height: 34px;
+    }
+
+    .modern-action-group {
+        gap: 3px;
+        padding: 3px;
+        border-radius: 10px;
+    }
+
+    .modern-action-btn {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        font-size: 12px;
+    }
+
+    .upload-list-dashboard-title {
+        padding: 0 10px;
+        border-radius: 10px;
+        font-size: 13px;
     }
 }
 

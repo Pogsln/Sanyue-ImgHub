@@ -2,8 +2,8 @@
     <div class="container">
     <div class="upload-home">
         <!-- 桌面端按钮 -->
-        <ToggleDark class="toggle-dark-button desktop-only"/>
-        <el-dropdown class="more-dropdown desktop-only" trigger="click" @command="handleDesktopMenuCommand">
+        <ToggleDark class="toggle-dark-button desktop-only" data-entry="down" data-entry-group="upload-tools"/>
+        <el-dropdown class="more-dropdown desktop-only" data-entry="down" data-entry-group="upload-tools" trigger="click" @command="handleDesktopMenuCommand">
             <el-button class="more-button">
                 <font-awesome-icon icon="ellipsis-v" size="lg"/>
             </el-button>
@@ -28,7 +28,7 @@
                 </el-dropdown-menu>
             </template>
         </el-dropdown>
-        <div class="upload-folder-container" :class="{ 'no-announcement': !announcementAvailable }">
+        <div class="upload-folder-container" data-entry="down" data-entry-group="upload-tools" :class="{ 'no-announcement': !announcementAvailable }">
             <div class="upload-folder" :class="{ 'active': isFolderInputActive }">
                 <DirectorySuggestionInput
                     v-if="showDirectorySuggestions"
@@ -62,14 +62,14 @@
             </DirectoryTreePicker>
         </div>
         <el-tooltip :content="$t('upload.switchUploadMethod')" placement="bottom" :disabled="disableTooltip" :show-after="1000">
-            <el-button class="upload-method-button desktop-only" @click="handleChangeUploadMethod">
+            <el-button class="upload-method-button desktop-only" data-entry="down" data-entry-group="upload-tools" @click="handleChangeUploadMethod">
                 <font-awesome-icon v-if="uploadMethod === 'default'"  icon="folder-open" class="upload-method-icon" size="lg"/>
                 <font-awesome-icon v-else-if="uploadMethod === 'paste'" icon="paste" class="upload-method-icon" size="lg"/>
             </el-button>
         </el-tooltip>
 
         <!-- 移动端更多按钮 -->
-        <el-dropdown class="mobile-more-dropdown mobile-only" trigger="click" @command="handleMobileMenuCommand">
+        <el-dropdown class="mobile-more-dropdown mobile-only" data-entry="down" data-entry-group="upload-tools" trigger="click" @command="handleMobileMenuCommand">
             <el-button class="mobile-more-button">
                 <font-awesome-icon icon="ellipsis-v" size="lg"/>
             </el-button>
@@ -104,6 +104,7 @@
         </el-dropdown>
         <div
             class="quick-toolbar"
+            data-entry="right"
             :class="{ 'is-expanded': isQuickToolbarOpen }"
             @mouseleave="handleQuickToolbarLeave"
         >
@@ -142,10 +143,12 @@
             </el-button>
         </div>
         <Logo :useConfigLink="true" />
-        <div class="header">
-            <h1 class="title">
-                <span class="title-crayon-text" aria-hidden="true">{{ ownerName }} ImgHub</span>
-                <a class="main-title" href="https://github.com/MarSeventh/CloudFlare-ImgBed" target="_blank">{{ ownerName }}</a> ImgHub
+        <div class="header" data-entry="down">
+            <h1 class="title" data-entry-idle>
+                <span class="title-crayon-text" aria-hidden="true">{{ headerTitle }}</span>
+                <span class="title-base-text">
+                    <a class="main-title" href="https://github.com/MarSeventh/CloudFlare-ImgBed" target="_blank">{{ ownerName }}</a><template v-if="!configuredOwnerName"> ImgHub</template>
+                </span>
             </h1>
         </div>
         <UploadForm 
@@ -164,6 +167,8 @@
             :uploadMethod="uploadMethod"
             :uploadFolder="uploadFolder"
             :convertToWebp="convertToWebp"
+            :expire="uploadExpire"
+            :expiryHint="expiryHint"
             class="upload"
         />
         <el-dialog :title="$t('settings.linkFormatTitle')" v-model="showUrlDialog" :width="dialogWidth" :show-close="false" class="settings-dialog settings-dialog-scope">
@@ -201,6 +206,16 @@
                     </el-tooltip>
                 </div>
                 <div class="section-content">
+                    <div v-if="userConfig?.urlPrefix" class="default-url-prefix">
+                        <span>{{ $t('settings.currentDefaultUrlPrefix') }}</span>
+                        <el-input
+                            :model-value="userConfig.urlPrefix"
+                            :title="userConfig.urlPrefix"
+                            :aria-label="$t('settings.currentDefaultUrlPrefix')"
+                            readonly
+                            size="small"
+                        />
+                    </div>
                     <div class="setting-item">
                         <span class="setting-label">{{ $t('settings.enableCustom') }}</span>
                         <el-switch v-model="useCustomUrl" active-value="true" inactive-value="false" />
@@ -230,6 +245,8 @@
             v-model:compressBar="compressBar"
             v-model:compressQuality="compressQuality"
             v-model:serverCompress="serverCompress"
+            v-model:expire="expire"
+            :fileExpiry="fileExpiry"
         />
     </div>
     <Footer class="footer"/>
@@ -253,6 +270,7 @@ import Logo from '@/components/Logo.vue'
 import { setLocale } from '@/locales'
 import UploadHistory from '@/components/upload/UploadHistory.vue'
 import UploadSettingsDialog from '@/components/upload/UploadSettingsDialog.vue'
+import { EXPIRE_FOREVER, effectiveUploadExpire, formatExpireOption, getUploadFileExpiry, resolveUploadExpire } from '@/utils/fileExpiry'
 import DirectoryTreePicker from '@/components/DirectoryTreePicker.vue'
 import DirectorySuggestionInput from '@/components/DirectorySuggestionInput.vue'
 import backgroundManager from '@/mixins/backgroundManager'
@@ -281,6 +299,7 @@ export default {
             customUrlPrefix: '', //自定义链接前缀
             useCustomUrl: 'false', //是否启用自定义链接格式
             autoRetry: true, //失败自动切换
+            expire: '', // 文件有效期选项
             useDefaultWallPaper: false,
             uploadMethod: 'default', //上传方式
             uploadFolder: '', // 上传文件夹
@@ -348,6 +367,9 @@ export default {
         autoRetry(val) {
             this.$store.commit('setStoreAutoRetry', val)
         },
+        expire(val) {
+            this.$store.commit('setStoreExpire', val)
+        },
         uploadFolder(val) {
             // 实时输入时用非 strict 模式，不检查末尾的单独 . 以允许继续输入如 .123
             if (this.validateUploadFolder(val, false)) {
@@ -365,9 +387,30 @@ export default {
         }
     },
     computed: {
-        ...mapGetters(['userConfig', 'uploadCopyUrlForm', 'compressConfig', 'storeUploadChannel', 'storeChannelName', 'storeUploadNameType', 'customUrlSettings', 'storeAutoRetry', 'storeUploadMethod', 'storeUploadFolder']),
+        ...mapGetters(['userConfig', 'uploadCopyUrlForm', 'compressConfig', 'storeUploadChannel', 'storeChannelName', 'storeUploadNameType', 'customUrlSettings', 'storeAutoRetry', 'storeUploadMethod', 'storeUploadFolder', 'storeExpire']),
+        // 文件有效期（未开启或后端不支持时为 undefined）
+        fileExpiry() {
+            return getUploadFileExpiry(this.userConfig)
+        },
+        // 实际发送的 expire 参数：不允许自选时不发送，选择失效时退回默认值
+        uploadExpire() {
+            return resolveUploadExpire(this.fileExpiry, this.expire)
+        },
+        expiryHint() {
+            const option = effectiveUploadExpire(this.fileExpiry, this.uploadExpire)
+            return option === EXPIRE_FOREVER ? '' : this.$t('fileExpiry.uploadHint', { duration: formatExpireOption(option, this.$t) })
+        },
+        configuredOwnerName() {
+            const name = this.userConfig?.ownerName
+            return typeof name === 'string' || (typeof name === 'number' && Number.isFinite(name))
+                ? String(name).trim()
+                : ''
+        },
         ownerName() {
-            return this.userConfig?.ownerName || 'Sanyue'
+            return this.configuredOwnerName || 'Sanyue'
+        },
+        headerTitle() {
+            return this.configuredOwnerName || 'Sanyue ImgHub'
         },
         dialogWidth() {
             return window.innerWidth > 768 ? '50%' : '90%'
@@ -407,6 +450,8 @@ export default {
         this.uploadChannel = this.storeUploadChannel || this.userConfig?.defaultUploadChannel || 'telegram'
         // 用户定义的失败自动切换
         this.autoRetry = this.storeAutoRetry
+        // 上次选择的文件有效期
+        this.expire = this.storeExpire || ''
         // 读取用户选择的上传文件命名方式
         this.uploadNameType = this.storeUploadNameType || this.userConfig?.defaultUploadNameType || 'default'
         // 读取用户自定义链接格式
@@ -1185,18 +1230,29 @@ html.dark .upload-folder:hover :deep(.el-input__wrapper) {
     font-size: 2.25rem;
     font-weight: 400;
     font-family: 'Pacifico', 'Noto Sans SC', sans-serif;
+    /* 固定行高使字体加载前后的布局一致。 */
+    line-height: 1.75;
     color: var(--upload-title-text-color);
     text-shadow: var(--upload-title-text-shadow);
     position: relative;
+    isolation: isolate;
     padding-bottom: 8px;
     cursor: pointer;
     transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1), filter 0.25s ease;
     animation: float 4s ease-in-out infinite;
+    /* 持续浮动使用同一合成层，使小于一像素的位移连续呈现。 */
+    will-change: transform;
+    backface-visibility: hidden;
     letter-spacing: 3px;
 }
 .title:hover {
     transform: scale(1.08);
     filter: drop-shadow(0 0 20px var(--upload-title-hover-glow));
+}
+
+/* 加载期间保持浮动起点，飞入完成后开始循环。 */
+html.entry-loading .title {
+    animation-play-state: paused;
 }
 .title::after {
     content: '';
@@ -1204,6 +1260,7 @@ html.dark .upload-folder:hover :deep(.el-input__wrapper) {
     bottom: 0;
     left: 50%;
     transform: translateX(-50%);
+    z-index: 0;
     width: 0;
     height: 3px;
     background: var(--upload-title-underline-bg);
@@ -1221,15 +1278,20 @@ html.dark .upload-folder:hover :deep(.el-input__wrapper) {
     display: inline-block;
     position: relative;
     filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.3));
+}
+
+.title-base-text {
+    position: relative;
+    z-index: 1;
+    display: inline-block;
     transition: opacity 0.16s ease;
 }
 
-.title:hover .main-title {
+.title:hover .title-base-text {
     opacity: 0;
 }
 
 .title:hover {
-    color: transparent;
     text-shadow: none;
 }
 
@@ -1251,7 +1313,7 @@ html.dark .upload-folder:hover :deep(.el-input__wrapper) {
         -1.7px -0.6px 0 var(--upload-title-crayon-dust);
     transform: translateX(-50%) rotate(-0.8deg);
     transform-origin: left 68%;
-    clip-path: inset(-10px 100% -10px -10px);
+    clip-path: inset(-10px 100% -24px -10px);
     filter: saturate(1.08) contrast(1.06);
 }
 
@@ -1264,38 +1326,45 @@ html.dark .upload-folder:hover :deep(.el-input__wrapper) {
 
 
 /* 漂浮动画 */
+@media (prefers-reduced-motion: reduce) {
+    .title {
+        animation: none;
+        will-change: auto;
+    }
+}
+
 @keyframes float {
     0%, 100% {
-        transform: translateY(0);
+        transform: translate3d(0, 0, 0);
     }
     50% {
-        transform: translateY(-5px);
+        transform: translate3d(0, -5px, 0);
     }
 }
 
 @keyframes crayonWrite {
     0% {
         opacity: 0;
-        clip-path: inset(-10px 100% -10px -10px);
+        clip-path: inset(-10px 100% -24px -10px);
     }
     12% {
         opacity: 0.92;
     }
     32% {
-        clip-path: inset(-10px 68% -10px -10px);
+        clip-path: inset(-10px 68% -24px -10px);
     }
     47% {
-        clip-path: inset(-10px 52% -10px -10px);
+        clip-path: inset(-10px 52% -24px -10px);
     }
     63% {
-        clip-path: inset(-10px 34% -10px -10px);
+        clip-path: inset(-10px 34% -24px -10px);
     }
     78% {
-        clip-path: inset(-10px 18% -10px -10px);
+        clip-path: inset(-10px 18% -24px -10px);
     }
     100% {
         opacity: 0.92;
-        clip-path: inset(-10px -10px -10px -10px);
+        clip-path: inset(-10px -10px -24px -10px);
     }
 }
 
@@ -1339,11 +1408,32 @@ html.dark .upload-folder:hover :deep(.el-input__wrapper) {
     }
     .title {
         margin: 0.4em 0;
-        padding-bottom: 3px;
+        padding-bottom: 0.45em;
         line-height: 1.2;
     }
     .upload {
         top: -3.8vh;
+    }
+}
+
+/* 可用高度较小的桌面视口：减少标题占用和上传区上方留白。 */
+@media (min-width: 769px) and (max-height: 1050px) {
+    .header {
+        padding: 8px 15px;
+        margin-top: 3vh;
+        top: -2vh;
+    }
+
+    .title {
+        margin: 0.45em 0;
+        padding-bottom: 0.45em;
+        font-size: 1.875rem;
+        line-height: 1.2;
+        letter-spacing: 2px;
+    }
+
+    .upload {
+        top: -2.5vh;
     }
 }
 
