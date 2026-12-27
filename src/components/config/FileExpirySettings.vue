@@ -1,7 +1,7 @@
 <template>
-    <div class="file-expiry-settings first-settings" v-loading="loading">
+    <div class="file-expiry-settings first-settings">
         <template v-if="settings.fileExpiry">
-            <h3 class="first-title">{{ $t('fileExpiry.title') }}
+            <h3 data-setting="fileExpiry.title" class="first-title">{{ $t('fileExpiry.title') }}
                 <el-tooltip placement="top">
                     <template #content>
                         <ul class="tooltip-help-list">
@@ -14,10 +14,19 @@
                 </el-tooltip>
             </h3>
             <el-form :model="settings.fileExpiry" label-width="120px">
-                <el-form-item :label="$t('sysOthers.enable')">
+                <el-form-item class="pair-start" :label="$t('sysOthers.enable')">
                     <el-switch v-model="settings.fileExpiry.enabled" :disabled="settings.fileExpiry.fixed"></el-switch>
                 </el-form-item>
-                <el-form-item>
+                <el-form-item data-setting="fileExpiry.allowCustom">
+                    <template #label>
+                        <span>{{ $t('fileExpiry.allowCustom') }}</span>
+                        <el-tooltip :content="$t('fileExpiry.allowCustomTooltip')" placement="right">
+                            <font-awesome-icon icon="question-circle" style="margin-left: 5px; cursor: pointer;"/>
+                        </el-tooltip>
+                    </template>
+                    <el-switch v-model="settings.fileExpiry.allowCustom" :disabled="settings.fileExpiry.fixed"></el-switch>
+                </el-form-item>
+                <el-form-item class="pair-start" data-setting="fileExpiry.options">
                     <template #label>
                         <span>{{ $t('fileExpiry.options') }}</span>
                         <el-tooltip :content="$t('fileExpiry.optionsTooltip')" placement="right">
@@ -34,7 +43,7 @@
                         <el-option v-for="option in expireOptionChoices" :key="option" :label="expireLabel(option)" :value="option"></el-option>
                     </el-select>
                 </el-form-item>
-                <el-form-item>
+                <el-form-item data-setting="fileExpiry.defaultExpire">
                     <template #label>
                         <span>{{ $t('fileExpiry.defaultExpire') }}</span>
                         <el-tooltip placement="top">
@@ -57,16 +66,8 @@
                         <el-option v-for="option in expireOptionChoices" :key="option" :label="expireLabel(option)" :value="option"></el-option>
                     </el-select>
                 </el-form-item>
-                <el-form-item>
-                    <template #label>
-                        <span>{{ $t('fileExpiry.allowCustom') }}</span>
-                        <el-tooltip :content="$t('fileExpiry.allowCustomTooltip')" placement="right">
-                            <font-awesome-icon icon="question-circle" style="margin-left: 5px; cursor: pointer;"/>
-                        </el-tooltip>
-                    </template>
-                    <el-switch v-model="settings.fileExpiry.allowCustom" :disabled="settings.fileExpiry.fixed"></el-switch>
-                </el-form-item>
-                <el-form-item>
+                <hr>
+                <el-form-item data-setting="fileExpiry.cleanup">
                     <template #label>
                         <span>{{ $t('fileExpiry.cleanup') }}</span>
                         <!-- 内容较长，向上弹出，避免窄屏时超出右侧 -->
@@ -84,7 +85,7 @@
                     </template>
                     <div class="expiry-cleanup-row">
                         <span v-if="expiryPending" class="expiry-pending">{{ expiryPending.capped ? $t('fileExpiry.pendingCapped') : $t('fileExpiry.pending', { count: expiryPending.count }) }}</span>
-                        <el-button size="small" :loading="cleaningExpired" @click="cleanExpiredFiles">{{ $t('fileExpiry.cleanNow') }}</el-button>
+                        <el-button :loading="cleaningExpired" @click="cleanExpiredFiles">{{ $t('fileExpiry.cleanNow') }}</el-button>
                     </div>
                 </el-form-item>
             </el-form>
@@ -94,6 +95,7 @@
 </template>
 
 <script>
+import { requireOk, showRequestError } from '@/utils/requestError';
 import fetchWithAuth from '@/utils/fetchWithAuth';
 import FloatingSaveButton from '@/components/FloatingSaveButton.vue';
 import unsavedSettings from '@/mixins/unsavedSettings';
@@ -106,7 +108,7 @@ import {
 const SUGGESTED_EXPIRE_OPTIONS = ['1h', '12h', '1d', '3d', '7d', '30d', '90d', '365d', 'forever'];
 
 export default {
-    props: { embedded: Boolean },
+    props: { embedded: Boolean, initialSettings: Object },
     emits: ['state-change'],
     components: { FloatingSaveButton },
     mixins: [unsavedSettings],
@@ -171,7 +173,7 @@ export default {
         },
         async fetchExpiryPending(method = 'GET') {
             const response = await fetchWithAuth('/api/manage/expiry', { method });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            requireOk(response);
             const data = await response.json();
             this.expiryPending = { count: data.pending, capped: data.pendingCapped };
             return data;
@@ -183,8 +185,8 @@ export default {
                 const data = await this.fetchExpiryPending('POST');
                 const { type, message } = describeCleanupResult(data.cleanup, this.$t);
                 this.$message[type](message);
-            } catch {
-                this.$message.error(this.$t('fileExpiry.cleanFailed'));
+            } catch (error) {
+                showRequestError(this.$message, error, this.$t('fileExpiry.cleanFailed'));
             } finally {
                 this.cleaningExpired = false;
             }
@@ -196,19 +198,19 @@ export default {
             try {
                 // 保存有效期时保留最新的渠道配置
                 const current = await fetchWithAuth('/api/manage/sysConfig/upload');
-                if (!current.ok) throw new Error(`HTTP ${current.status}`);
+                requireOk(current);
                 const settings = await current.json();
                 const response = await fetchWithAuth('/api/manage/sysConfig/upload', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ ...settings, fileExpiry: submitted })
                 });
-                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                requireOk(response);
                 this.markSettingsSaved(submitted);
                 if (notify) this.$message.success(this.$t('sysOthers.settingsSaved'));
                 return true;
-            } catch {
-                this.$message.error(this.$t('floatingSave.failed'));
+            } catch (error) {
+                showRequestError(this.$message, error, this.$t('floatingSave.failed'));
                 return false;
             } finally {
                 this.saving = false;
@@ -217,14 +219,16 @@ export default {
     },
     async mounted() {
         try {
-            const response = await fetchWithAuth('/api/manage/sysConfig/upload');
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const data = await response.json();
-            this.settings.fileExpiry = data.fileExpiry || null;
+            let rules = this.initialSettings;
+            if (rules === undefined) {
+                const response = await fetchWithAuth('/api/manage/sysConfig/upload');
+                rules = (await requireOk(response).json()).fileExpiry || null;
+            }
+            this.settings.fileExpiry = rules;
             this.markSettingsSaved();
-            if (data.fileExpiry) this.fetchExpiryPending().catch(() => {});
-        } catch {
-            this.$message.error(this.$t('fileExpiry.loadFailed'));
+            if (rules) this.fetchExpiryPending().catch(() => {});
+        } catch (error) {
+            showRequestError(this.$message, error, this.$t('fileExpiry.loadFailed'));
         } finally {
             this.loading = false;
         }
@@ -233,83 +237,10 @@ export default {
 </script>
 
 <style scoped>
-.file-expiry-settings {
-    margin-bottom: 40px;
-}
-
-.first-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 20px;
-    padding-bottom: 12px;
-    border-bottom: 2px solid var(--el-color-primary-light-7);
-}
-
-/* 表单样式 - 上下排列左对齐(对齐系统状态卡片风格,无 hover 动效) */
-.first-settings :deep(.el-form) {
-    padding: 20px 24px;
-    background-color: var(--glass-bg) !important;
-    backdrop-filter: blur(20px) saturate(1.4);
-    -webkit-backdrop-filter: blur(20px) saturate(1.4);
-    border-radius: 16px;
-    border: 1px solid var(--glass-border);
-    margin-bottom: 20px;
-    box-shadow: var(--glass-shadow);
-}
-
-.first-settings :deep(.el-form-item) {
-    margin-bottom: 20px;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-}
-
-.first-settings :deep(.el-form-item:last-child) {
-    margin-bottom: 0;
-}
-
-.first-settings :deep(.el-form-item__label) {
-    text-align: left;
-    padding-bottom: 8px;
-    font-weight: 500;
-    color: var(--el-text-color-primary);
-    width: auto !important;
-    display: flex;
-    align-items: center;
-    gap: 5px;
-}
-
-.first-settings :deep(.el-form-item__content) {
-    width: 100%;
-    max-width: 400px;
-    margin-left: 0 !important;
-}
-
-.first-settings :deep(.el-input) {
-    width: 100%;
-}
-
-.first-settings :deep(.el-switch) {
-    --el-switch-on-color: var(--el-color-primary);
-}
-
 .expiry-cleanup-row {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px 12px;
-}
-
-
-/* 移动端适配 */
-@media (max-width: 768px) {
-    .first-settings :deep(.el-form) {
-        padding: 12px 15px;
-    }
-    
-    .first-settings :deep(.el-form-item__content) {
-        max-width: 100%;
-    }
 }
 </style>

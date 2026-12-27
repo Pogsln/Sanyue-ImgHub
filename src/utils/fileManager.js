@@ -1,6 +1,7 @@
 // 文件管理器工具类
+import { requireOk } from '@/utils/requestError';
 import fetchWithAuth from '@/utils/fetchWithAuth';
-import { ElMessage } from 'element-plus';
+import { toast } from '@/utils/toast';
 import i18n from '@/locales';
 
 class FileManager {
@@ -72,7 +73,7 @@ class FileManager {
 
         if (!this.storageWarningShown) {
             this.storageWarningShown = true;
-            ElMessage.warning(i18n.global.t('dashboard.fileListMemoryCacheWarning'));
+            toast.warning(i18n.global.t('dashboard.fileListMemoryCacheWarning'));
         }
     }
 
@@ -181,91 +182,53 @@ class FileManager {
         }
     }
 
-    // 构建筛选参数URL
-    buildFilterParams(filters) {
-        let params = '';
-        // 访问状态筛选（综合判断）
-        if (filters.accessStatus && filters.accessStatus.length > 0) {
-            params += `&accessStatus=${encodeURIComponent(filters.accessStatus.join(','))}`;
+    // 首屏、后台同步和翻页使用同一组筛选条件。
+    async requestPage({
+        dir = '', search = '', includeTags, excludeTags, filters = {}, recursive,
+        start = 0, count = 60, fast, signal
+    }) {
+        const params = new URLSearchParams({ dir, search: search.trim(), start, count });
+        if (recursive) params.set('recursive', 'true');
+        if (includeTags) params.set('includeTags', includeTags);
+        if (excludeTags) params.set('excludeTags', excludeTags);
+        if (fast) params.set('fast', fast);
+        for (const key of ['accessStatus', 'listType', 'label', 'fileType', 'channel', 'channelName']) {
+            if (filters[key]?.length) params.set(key, filters[key].join(','));
         }
-        // 黑白名单筛选（直接使用 ListType 字段）
-        if (filters.listType && filters.listType.length > 0) {
-            params += `&listType=${encodeURIComponent(filters.listType.join(','))}`;
-        }
-        if (filters.label && filters.label.length > 0) {
-            params += `&label=${encodeURIComponent(filters.label.join(','))}`;
-        }
-        if (filters.fileType && filters.fileType.length > 0) {
-            params += `&fileType=${encodeURIComponent(filters.fileType.join(','))}`;
-        }
-        if (filters.channel && filters.channel.length > 0) {
-            params += `&channel=${encodeURIComponent(filters.channel.join(','))}`;
-        }
-        if (filters.channelName && filters.channelName.length > 0) {
-            params += `&channelName=${encodeURIComponent(filters.channelName.join(','))}`;
-        }
-        return params;
+        const response = await fetchWithAuth('/api/manage/list?' + params, { method: 'GET', signal });
+        const page = await requireOk(response).json();
+        if (fast === 'sync' && page.indexSyncing) return null;
+        if (!Array.isArray(page.files)) throw new Error('Invalid file list');
+        return page;
     }
 
-    // 更新文件列表
-    async refreshFileList(dir, search = '', includeTags = '', excludeTags = '', filters = {}, recursive = false) {
-        search = search.trim();
+    async refreshFileList(query = {}) {
         try {
-            let url = `/api/manage/list?count=60&dir=${dir}&search=${encodeURIComponent(search)}`;
-            if (recursive) url += '&recursive=true';
-            if (includeTags) {
-                url += `&includeTags=${encodeURIComponent(includeTags)}`;
+            const page = await this.requestPage(query);
+            if (query.signal?.aborted) return false;
+            if (!page.isIndexedResponse) {
+                toast.warning(i18n.global.t('dashboard.indexingWarning'));
             }
-            if (excludeTags) {
-                url += `&excludeTags=${encodeURIComponent(excludeTags)}`;
-            }
-            // 添加筛选参数（支持多选）
-            url += this.buildFilterParams(filters);
-            
-            const response = await fetchWithAuth(url, {
-                method: 'GET',
-            });
-            const newFileList = await response.json();
-            if (!newFileList.isIndexedResponse) {
-                ElMessage.warning(i18n.global.t('dashboard.indexingWarning'));
-            }
-            // 保存包含新字段的完整数据
-            return this.updateFileListCache(newFileList).cacheUpdated;
+            return this.updateFileListCache(page).cacheUpdated;
         } catch (error) {
+            if (query.signal?.aborted) return false;
+            if (error.response) throw error;
             console.error('Error refreshing file list:', error);
             return false;
         }
     }
 
-    // 读取更多数据
-    async loadMoreFiles(dir, search = '', includeTags = '', excludeTags = '', count = 60, filters = {}, recursive = false) {
-        search = search.trim();
-        try {
-            const fileList = this.getMutableFileList();
-            const start = fileList.files.length;
-
-            let url = `/api/manage/list?dir=${dir}&start=${start}&count=${count}&search=${encodeURIComponent(search)}`;
-            if (recursive) url += '&recursive=true';
-            if (includeTags) {
-                url += `&includeTags=${encodeURIComponent(includeTags)}`;
-            }
-            if (excludeTags) {
-                url += `&excludeTags=${encodeURIComponent(excludeTags)}`;
-            }
-            // 添加筛选参数（支持多选）
-            url += this.buildFilterParams(filters);
-
-            const response = await fetchWithAuth(url, {
-                method: 'GET',
-            });
-           
-            const moreFiles = await response.json();
-            fileList.files.push(...moreFiles.files);
-            return this.updateFileListCache(fileList).cacheUpdated;
-        } catch (error) {
-            console.error('Error loading more files:', error);
-            return { files: [], directories: [] };
-        }
+    async loadMoreFiles(query = {}) {
+        const fileList = this.getMutableFileList();
+        // 首屏可能是旧快照。此时从头取到目标页，避免把不同版本的列表拼在一起。
+        const loaded = fileList.files.length;
+        const start = fileList.indexSyncing ? 0 : loaded;
+        const count = (query.count ?? 60) + (fileList.indexSyncing ? loaded : 0);
+        const page = await this.requestPage({ ...query, start, count });
+        if (query.signal?.aborted || this.fileListCache !== fileList) return false;
+        if (fileList.indexSyncing) return this.updateFileListCache(page).cacheUpdated;
+        fileList.files.push(...page.files);
+        return this.updateFileListCache(fileList).cacheUpdated;
     }
 }
 

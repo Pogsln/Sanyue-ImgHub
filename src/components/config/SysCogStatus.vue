@@ -1,8 +1,8 @@
 <template>
-  <div class="status-panel" v-loading="loading">
+  <div class="status-panel">
     <!-- 动态问候与系统运行摘要 -->
     <section
-      class="status-hero"
+      class="status-hero" data-setting="sysStatus.systemOverview"
       :class="`is-${systemHealthState}`"
       :aria-label="$t('sysStatus.systemOverview')"
     >
@@ -16,7 +16,12 @@
         </div>
 
         <h1 class="status-hero-title">{{ greetingTitle }}</h1>
-        <p class="status-hero-summary" aria-live="polite">{{ systemStatusSummary }}</p>
+        <p class="status-hero-summary" aria-live="polite">
+          {{ systemStatusSummary }}
+          <el-button v-if="systemHealthState === 'attention'" link type="primary" :loading="refreshing" @click="fetchIndexInfo">
+            {{ $t('common.retry') }}
+          </el-button>
+        </p>
       </div>
 
       <div class="status-hero-time-card">
@@ -32,29 +37,41 @@
 
     <!-- 顶部概览卡片 -->
     <div class="overview-cards">
-      <div class="overview-card total-files" @click="fetchIndexInfo">
+      <div class="overview-card total-files" data-setting="sysStatus.totalFiles" :aria-busy="refreshing" @click="!refreshing && fetchIndexInfo()">
         <div class="card-icon">
-          <font-awesome-icon icon="database" />
+          <font-awesome-icon v-if="refreshing" icon="spinner" spin />
+          <font-awesome-icon v-else icon="database" />
         </div>
         <div class="card-content">
           <div class="card-title">{{ $t('sysStatus.totalFiles') }}</div>
-          <div class="card-value">{{ indexInfo.totalFiles?.toLocaleString() || '0' }}</div>
+          <div class="card-value">
+            <span v-if="loading" class="settings-skeleton stat-placeholder" aria-hidden="true"></span>
+            <template v-else>{{ formattedFileCount }}</template>
+          </div>
           <div class="card-subtitle">{{ $t('sysStatus.clickToRefresh') }}</div>
         </div>
       </div>
 
-      <div class="overview-card index-status">
+      <div class="overview-card index-status" data-setting="sysStatus.indexUpdateTime">
         <div class="card-icon">
           <font-awesome-icon icon="clock" />
         </div>
         <div class="card-content">
-          <div class="card-title">{{ $t('sysStatus.indexUpdateTime') }}</div>
-          <div class="card-value">{{ formatTime(indexInfo.lastUpdated) }}</div>
-          <div class="card-subtitle">{{ getTimeAgo(indexInfo.lastUpdated) }}</div>
+          <div class="card-title">{{ $t(supportsIndexRebuild ? 'sysStatus.indexUpdateTime' : 'sysStatus.statsTime') }}</div>
+          <div class="card-value">
+            <span v-if="loading" class="settings-skeleton time-placeholder" aria-hidden="true">
+              <span v-for="part in formatTime(currentTime).split(/\s+/)" :key="part" class="stat-placeholder">{{ part }}</span>
+            </span>
+            <template v-else>{{ formatTime(indexInfo.lastUpdated) }}</template>
+          </div>
+          <div class="card-subtitle">
+            <span v-if="loading" class="settings-skeleton stat-placeholder" aria-hidden="true"></span>
+            <template v-else>{{ getTimeAgo(indexInfo.lastUpdated) }}</template>
+          </div>
         </div>
       </div>
 
-      <div class="overview-card system-version" @click="openReleases">
+      <div class="overview-card system-version" data-setting="sysStatus.systemVersion" @click="openReleases">
         <div class="card-icon">
           <font-awesome-icon icon="code-branch" />
         </div>
@@ -69,13 +86,13 @@
     <!-- 统计图表区域 -->
     <div class="charts-section">
       <!-- 上传趋势 - 折线图 -->
-      <div class="chart-card trend-chart-card">
+      <div class="chart-card trend-chart-card" data-setting="sysStatus.uploadTrend">
         <div class="chart-header trend-chart-header">
           <div class="chart-title">
             <font-awesome-icon icon="chart-line" />
             <span>{{ $t('sysStatus.uploadTrend') }}</span>
             <el-button
-              class="trend-calendar-btn"
+              class="trend-calendar-btn" :disabled="refreshing"
               circle
               :aria-label="$t('sysStatus.selectDateRange')"
               @click="openTrendDateDialog"
@@ -83,17 +100,12 @@
               <font-awesome-icon icon="calendar" />
             </el-button>
           </div>
-          <div class="trend-controls">
-            <el-radio-group
-              v-model="trendGroupBy"
-              size="small"
-              class="trend-group-switch"
-              :aria-label="$t('sysStatus.uploadTrendGroupBy')"
-            >
-              <el-radio-button label="channel">{{ $t('sysStatus.byChannelType') }}</el-radio-button>
-              <el-radio-button label="channelName">{{ $t('sysStatus.byChannelName') }}</el-radio-button>
-            </el-radio-group>
-          </div>
+          <el-segmented v-model="trendGroupBy" class="trend-group-switch"
+            :aria-label="$t('sysStatus.uploadTrendGroupBy')"
+            :options="[
+              { value: 'channel', label: $t('sysStatus.byChannelType') },
+              { value: 'channelName', label: $t('sysStatus.byChannelName') }
+            ]"/>
         </div>
         <el-dialog
           v-model="trendDatePickerVisible"
@@ -111,9 +123,10 @@
           </div>
         </el-dialog>
         <div class="chart-content trend-chart-content">
-          <div v-if="!hasTrendData" class="empty-state trend-empty-state">
+          <div v-if="loading" class="settings-skeleton line-chart-wrapper" aria-hidden="true"></div>
+          <div v-else-if="!hasTrendData" class="empty-state trend-empty-state">
             <font-awesome-icon icon="inbox" />
-            <span>{{ $t('sysStatus.noData') }}</span>
+            <span>{{ emptyChartMessage }}</span>
           </div>
           <div v-else class="line-chart-wrapper">
             <Line :data="uploadTrendChartData" :options="lineChartOptions" />
@@ -122,21 +135,25 @@
       </div>
 
       <!-- 渠道统计 - 饼状图 -->
-      <div class="chart-card">
+      <div class="chart-card" data-setting="sysStatus.channelDistribution">
         <div class="chart-header">
           <font-awesome-icon icon="share-alt" />
           <span>{{ $t('sysStatus.channelDistribution') }}</span>
         </div>
         <div class="chart-content">
-          <div v-if="Object.keys(indexInfo.channelStats || {}).length === 0" class="empty-state">
+          <div v-if="loading" class="settings-skeleton pie-chart-container" aria-hidden="true">
+            <div class="pie-chart-wrapper"></div>
+            <div class="chart-legend"></div>
+          </div>
+          <div v-else-if="Object.keys(indexInfo.channelStats || {}).length === 0" class="empty-state">
             <font-awesome-icon icon="inbox" />
-            <span>{{ $t('sysStatus.noData') }}</span>
+            <span>{{ emptyChartMessage }}</span>
           </div>
           <div v-else class="pie-chart-container">
             <div class="pie-chart-wrapper">
               <Doughnut :data="channelChartData" :options="chartOptions" />
               <div class="chart-center-text">
-                <div class="center-value">{{ indexInfo.totalFiles?.toLocaleString() || '0' }}</div>
+                <div class="center-value">{{ formattedFileCount }}</div>
                 <div class="center-label">{{ $t('sysStatus.totalFilesLabel') }}</div>
               </div>
             </div>
@@ -159,15 +176,19 @@
       </div>
 
       <!-- 文件类型统计 - 饼状图 -->
-      <div class="chart-card">
+      <div class="chart-card" data-setting="sysStatus.fileStatusDistribution">
         <div class="chart-header">
           <font-awesome-icon icon="file-alt" />
           <span>{{ $t('sysStatus.fileStatusDistribution') }}</span>
         </div>
         <div class="chart-content">
-          <div v-if="Object.keys(indexInfo.typeStats || {}).length === 0" class="empty-state">
+          <div v-if="loading" class="settings-skeleton pie-chart-container" aria-hidden="true">
+            <div class="pie-chart-wrapper"></div>
+            <div class="chart-legend"></div>
+          </div>
+          <div v-else-if="Object.keys(indexInfo.typeStats || {}).length === 0" class="empty-state">
             <font-awesome-icon icon="inbox" />
-            <span>{{ $t('sysStatus.noData') }}</span>
+            <span>{{ emptyChartMessage }}</span>
           </div>
           <div v-else class="pie-chart-container">
             <div class="pie-chart-wrapper">
@@ -198,7 +219,7 @@
 
     <!-- 操作区域 -->
     <div class="actions-section">
-      <div class="action-card">
+      <div class="action-card" data-setting="sysStatus.systemMaintenance">
         <div class="action-header">
           <font-awesome-icon icon="tools" />
           <span>{{ $t('sysStatus.systemMaintenance') }}</span>
@@ -240,6 +261,7 @@
               type="danger" 
               plain
               size="small"
+              v-if="processingPhase !== 'finalizing' && (currentRebuilder || currentBackupGenerator || currentRestoreProcessor)"
               @click="cancelOperation"
               class="cancel-btn"
             >
@@ -261,7 +283,7 @@
             </div>
             <div class="error-actions">
               <el-button 
-                v-if="processingError.recoverable"
+                v-if="processingError.retry"
                 type="primary" 
                 size="small"
                 @click="retryOperation"
@@ -281,8 +303,8 @@
           
           <!-- 操作按钮 -->
           <div v-else class="action-buttons">
-            <el-tooltip :content="$t('sysStatus.rebuildTooltip')" placement="top">
-              <el-button 
+            <el-tooltip v-if="supportsIndexRebuild" :content="$t('sysStatus.rebuildTooltip')" placement="top">
+              <el-button data-setting="sysStatus.rebuildIndex"
                 type="primary" 
                 :loading="rebuilding"
                 :disabled="isProcessing || dupScanLoading || dupScanDeletingId !== null"
@@ -295,7 +317,7 @@
             </el-tooltip>
 
             <el-tooltip :content="$t('sysStatus.backupTooltip')" placement="top">
-              <el-button 
+              <el-button data-setting="sysStatus.backupData"
                 type="success" 
                 :loading="backing"
                 :disabled="isProcessing || dupScanLoading || dupScanDeletingId !== null"
@@ -316,7 +338,7 @@
                   @change="handleFileSelect"
                   style="display: none"
                 />
-                <el-button 
+                <el-button data-setting="sysStatus.restoreData"
                   type="warning" 
                   :loading="restoring"
                   :disabled="isProcessing || dupScanLoading || dupScanDeletingId !== null"
@@ -331,7 +353,7 @@
 
             <el-tooltip :content="dupScanSupported ? $t('sysStatus.dupScanTooltip') : $t('sysStatus.dupScanUnsupportedTooltip')" placement="top">
               <span class="dup-scan-trigger">
-                <el-button
+                <el-button data-setting="sysStatus.dupScan"
                   type="primary"
                   :loading="dupScanLoading"
                   :disabled="isProcessing || !dupScanSupported || dupScanDeletingId !== null"
@@ -495,6 +517,7 @@
 </template>
 
 <script>
+import { requireOk, showRequestError } from '@/utils/requestError';
 import fetchWithAuth from '@/utils/fetchWithAuth'
 import { fileManager } from '@/utils/fileManager'
 import packageInfo from '../../../package.json'
@@ -534,7 +557,8 @@ export default {
   },
   data() {
     return {
-      loading: false,
+      loading: true,
+      refreshing: false,
       rebuilding: false,
       dupScanLoading: false,
       dupScanSupported: true,
@@ -544,7 +568,6 @@ export default {
       backing: false,
       restoring: false,
       indexInfo: {},
-      indexInfoLoaded: false,
       indexInfoError: false,
       currentTime: new Date(),
       clockTimer: null,
@@ -573,7 +596,7 @@ export default {
       ],
       // 批量操作进度状态
       isProcessing: false,
-      processingPhase: '', // fetching, sorting, uploading, finalizing, building, downloading, completed
+      processingPhase: '',
       processingProgress: {
         current: 0,
         total: 0,
@@ -589,18 +612,26 @@ export default {
     }
   },
   computed: {
+    supportsIndexRebuild() {
+      return this.indexInfo.databaseType
+        ? this.indexInfo.databaseType === 'kv'
+        : this.$store.getters.userConfig?.supportsIndexRebuild
+    },
     currentLocale() {
       return String(this.$i18n.locale || 'zh-CN')
     },
-    indexedFileCount() {
-      return Number(this.indexInfo.totalFiles || 0)
+    formattedFileCount() {
+      return this.indexInfo.totalFiles?.toLocaleString(this.currentLocale) ?? '—'
+    },
+    emptyChartMessage() {
+      return this.systemHealthState === 'attention' ? this.$t('sysStatus.fetchIndexFailed') : this.$t('sysStatus.noData')
     },
     uploadChannelCount() {
       return Object.keys(this.indexInfo.channelStats || {}).length
     },
     systemHealthState() {
-      if (this.indexInfoError) return 'attention'
-      if (!this.indexInfoLoaded) return 'checking'
+      if (this.indexInfoError || this.indexInfo.partial) return 'attention'
+      if (this.loading) return 'checking'
       return 'healthy'
     },
     systemHealthLabel() {
@@ -617,15 +648,16 @@ export default {
     },
     systemStatusSummary() {
       if (this.indexInfoError) return this.$t('sysStatus.summaryUnavailable')
-      if (!this.indexInfoLoaded) return this.$t('sysStatus.summaryChecking')
-      if (this.indexedFileCount === 0) return this.$t('sysStatus.summaryEmpty')
+      if (this.loading) return this.$t('sysStatus.summaryChecking')
+      if (this.indexInfo.partial) return this.$t('sysStatus.summaryPartial', { files: this.formattedFileCount })
+      if (this.indexInfo.totalFiles === 0) return this.$t('sysStatus.summaryEmpty')
       if (this.uploadChannelCount === 0) {
         return this.$t('sysStatus.summaryIndexed', {
-          files: this.indexedFileCount.toLocaleString(this.currentLocale)
+          files: this.formattedFileCount
         })
       }
       return this.$t('sysStatus.summaryHealthy', {
-        files: this.indexedFileCount.toLocaleString(this.currentLocale),
+        files: this.formattedFileCount,
         channels: this.uploadChannelCount.toLocaleString(this.currentLocale)
       })
     },
@@ -892,8 +924,6 @@ export default {
     phaseDescription() {
       const phaseMap = {
         'fetching': this.$t('sysStatus.phaseFetching'),
-        'sorting': this.$t('sysStatus.phaseSorting'),
-        'uploading': this.$t('sysStatus.phaseUploading'),
         'finalizing': this.$t('sysStatus.phaseFinalizing'),
         'building': this.$t('sysStatus.phaseBuilding'),
         'downloading': this.$t('sysStatus.phaseDownloading'),
@@ -914,6 +944,8 @@ export default {
     }, 1000)
   },
   beforeUnmount() {
+    this.indexRequest?.abort()
+    if (this.processingPhase !== 'finalizing') this.currentRebuilder?.abort()
     this.cancelClockFontWait?.()
     if (this.clockTimer) {
       window.clearInterval(this.clockTimer)
@@ -947,7 +979,7 @@ export default {
                 this.$message.warning(this.$t('sysStatus.dupScanUnsupported'));
                 return;
             }
-            if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+            requireOk(response);
             // 归一化:缺字段的响应(版本错配/代理兜底)不至渲染崩溃
             if (!Array.isArray(body.duplicateGroups) || !Number.isFinite(body.scanned)
                 || !Number.isFinite(body.redundantCopies) || typeof body.complete !== 'boolean'
@@ -962,7 +994,7 @@ export default {
             this.dupScanReport = body;
             this.dupScanVisible = true;
         } catch (e) {
-            this.$message.error(this.$t('sysStatus.dupScanFailed') + ': ' + (e.message || e));
+            showRequestError(this.$message, e, this.$t('sysStatus.dupScanFailed') + ': ' + (e.message || e));
         } finally {
             this.dupScanLoading = false;
         }
@@ -991,8 +1023,8 @@ export default {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ fileIds: [file.id] })
         })
-        const body = await response.json()
-        if (!response.ok || body.success !== true || !Array.isArray(body.deleted)
+        const body = await requireOk(response).json()
+        if (body.success !== true || !Array.isArray(body.deleted)
           || !body.deleted.includes(file.id) || !Array.isArray(body.failed) || body.failed.length) {
           throw new Error(body.error || body.failed?.[0]?.error || this.$t('dashboard.deleteFailed'))
         }
@@ -1010,18 +1042,10 @@ export default {
         fileManager.removeFile(file.id)
         this.$message.success(this.$t(body.missing?.includes(file.id)
           ? 'sysStatus.dupScanFileMissing' : 'dashboard.deleteSuccess'))
-        try {
-          // 常规列表读取会合并待处理的索引更新，再刷新系统统计。
-          const refreshed = await fetchWithAuth('/api/manage/list?count=1')
-          if (!refreshed.ok) throw new Error('index refresh failed')
-          await refreshed.json()
-          await this.fetchIndexInfo()
-        } catch {
-          this.$message.warning(this.$t('sysStatus.dupScanStatsRefreshFailed'))
-        }
+        await this.fetchIndexInfo({ afterDeletion: true })
       } catch (error) {
         if (error !== 'cancel' && error !== 'close') {
-          this.$message.error(error?.message || this.$t('dashboard.deleteFailed'))
+          showRequestError(this.$message, error, error?.message || this.$t('dashboard.deleteFailed'))
         }
       } finally {
         this.dupScanDeletingId = null
@@ -1137,10 +1161,12 @@ export default {
         endDate: this.trendDateRange[1]
       }
     },
-    // 获取索引信息
-    async fetchIndexInfo() {
-      this.loading = true
-      this.indexInfoError = false
+    async fetchIndexInfo({ afterDeletion = false } = {}) {
+      // 切换日期或重建索引时，保留当前图表，取消上一次请求，避免旧数据覆盖新选择。
+      const request = new AbortController()
+      this.indexRequest?.abort()
+      this.indexRequest = request
+      this.refreshing = !this.loading
       try {
         const { startDate, endDate } = this.getTrendDateRangeParams()
         const params = new URLSearchParams({
@@ -1152,26 +1178,33 @@ export default {
           trendEndDate: endDate
         })
         const response = await fetchWithAuth(`/api/manage/list?${params.toString()}`, {
-          method: 'GET'
+          signal: request.signal
         })
         
-        if (response.ok) {
-          const data = await response.json()
-          this.indexInfo = data
-          this.indexInfoLoaded = true
-        } else {
-          throw new Error('API请求失败')
+        const data = await requireOk(response).json()
+        if (request.signal.aborted) return
+        if (data?.success === false || !Number.isSafeInteger(data?.totalFiles) || data.totalFiles < 0) {
+          throw new Error('Invalid index information')
         }
+        this.indexInfo = data
+        this.indexInfoError = false
       } catch (error) {
-        console.error('获取索引信息失败:', error)
+        if (request.signal.aborted) return
         this.indexInfoError = true
-        this.$message.error(this.$t('sysStatus.fetchIndexFailed'))
+        if (afterDeletion && error.code !== 'AUTH_FAILED') {
+          this.$message.warning(this.$t('sysStatus.dupScanStatsRefreshFailed'))
+        } else {
+          showRequestError(this.$message, error, this.$t('sysStatus.fetchIndexFailed'))
+        }
       } finally {
-        this.loading = false
+        if (!request.signal.aborted) {
+          this.loading = false
+          this.refreshing = false
+        }
       }
     },
 
-    // 重建索引 - 使用前端辅助重建流程
+    // 重建 KV 文件索引
     async rebuildIndex() {
       if (this.isProcessing) {
         this.$message.warning(this.$t('sysStatus.operationInProgress'))
@@ -1184,33 +1217,21 @@ export default {
       this.processingStartTime = Date.now()
       this.processingProgress = { current: 0, total: 0, message: '', percentage: 0 }
       
-      // 创建 IndexRebuilder 实例
       this.currentRebuilder = new IndexRebuilder({
-        onProgress: (progress) => this.handleProgress(progress),
-        onError: (error) => this.handleError(error)
+        onProgress: (progress) => this.handleProgress(progress)
       })
       
       try {
         const result = await this.currentRebuilder.rebuild()
         
-        // 成功完成
         this.$message.success(this.$t('sysStatus.rebuildSuccess', { count: result.totalFiles.toLocaleString() }))
-        
-        // 刷新索引信息
-        setTimeout(() => {
-          this.fetchIndexInfo()
-        }, 1000)
+        await this.fetchIndexInfo()
       } catch (error) {
         // 错误处理
-        if (error.code !== 'ABORTED') {
-          const errorMessage = error.suggestion 
-            ? `${error.message}。${error.suggestion}`
-            : error.message
-          this.$message.error(errorMessage)
+        if (error.code !== 'ABORTED' && error.code !== 'AUTH_FAILED') {
           this.processingError = {
             message: error.message,
-            suggestion: error.suggestion,
-            recoverable: error.recoverable
+            retry: error.recoverable && this.rebuildIndex
           }
         }
       } finally {
@@ -1247,7 +1268,7 @@ export default {
         this.$message.success(settingsMsg)
       } catch (error) {
         // 错误处理
-        if (error.code !== 'ABORTED') {
+        if (error.code !== 'ABORTED' && error.code !== 'AUTH_FAILED') {
           const errorMessage = error.suggestion 
             ? `${error.message}。${error.suggestion}`
             : error.message
@@ -1255,7 +1276,7 @@ export default {
           this.processingError = {
             message: error.message,
             suggestion: error.suggestion,
-            recoverable: error.recoverable
+            retry: error.recoverable && this.backupData
           }
         }
       } finally {
@@ -1331,8 +1352,7 @@ export default {
         // 创建 RestoreProcessor 实例
         this.currentRestoreProcessor = new RestoreProcessor({
           chunkSize: 100, // 每批恢复 100 条
-          onProgress: (progress) => this.handleProgress(progress),
-          onError: (error) => this.handleError(error)
+          onProgress: (progress) => this.handleProgress(progress)
         })
 
         const result = await this.currentRestoreProcessor.restore(backupData)
@@ -1343,14 +1363,21 @@ export default {
         this.currentRestoreProcessor = null
         this.processingStartTime = null
 
-        // 显示恢复成功消息
-        this.$message.success(
-          this.$t('sysStatus.restoreSuccess', { files: result.restoredFiles, settings: result.restoredSettings })
-        )
+        if (result.failedFiles || result.failedSettings) {
+          this.$message.warning(this.$t('sysStatus.restorePartial', {
+            files: result.failedFiles, settings: result.failedSettings
+          }))
+        } else {
+          this.$message.success(this.$t('sysStatus.restoreSuccess', {
+            files: result.restoredFiles, settings: result.restoredSettings
+          }))
+        }
 
-        // 短暂延迟后自动开始重建索引
-        await new Promise(resolve => setTimeout(resolve, 500))
-        await this.rebuildIndex()
+        if (this.supportsIndexRebuild && result.restoredFiles > 0) {
+          await this.rebuildIndex()
+        } else {
+          await this.fetchIndexInfo()
+        }
       } catch (error) {
         console.error('恢复数据失败:', error)
         
@@ -1360,7 +1387,7 @@ export default {
         this.currentRestoreProcessor = null
         this.processingStartTime = null
         
-        if (error.code !== 'ABORTED') {
+        if (error.code !== 'ABORTED' && error.code !== 'AUTH_FAILED') {
           const errorMessage = error.suggestion
             ? `${error.message}。${error.suggestion}`
             : error.message
@@ -1368,7 +1395,7 @@ export default {
           this.processingError = {
             message: error.message,
             suggestion: error.suggestion,
-            recoverable: error.recoverable
+            retry: error.recoverable && this.selectRestoreFile
           }
         }
       }
@@ -1450,16 +1477,6 @@ export default {
           // 未知总数时，使用对数增长模拟进度
           this.processingProgress.percentage = Math.min(50, Math.log10(progress.current + 1) * 15)
         }
-      } else if (progress.phase === 'sorting') {
-        // 排序阶段：占 60-70%
-        this.processingProgress.percentage = 65
-        this.processingProgress.total = progress.total || this.processingProgress.total
-      } else if (progress.phase === 'uploading') {
-        // 上传阶段：占 70-95%
-        this.processingProgress.total = progress.total || 0
-        if (progress.total && progress.total > 0) {
-          this.processingProgress.percentage = 70 + (progress.current / progress.total) * 25
-        }
       } else if (progress.phase === 'finalizing') {
         // 完成阶段：95-100%
         this.processingProgress.percentage = 97
@@ -1486,48 +1503,18 @@ export default {
       }
     },
     
-    // 处理错误
-    handleError(error) {
-      console.error('批量操作错误:', error)
-      this.processingError = {
-        message: error.message,
-        suggestion: error.suggestion,
-        recoverable: error.recoverable
-      }
+    retryOperation() {
+      const retry = this.processingError.retry
+      this.processingError = null
+      // 重新选择备份时，需等文件输入框挂载。
+      this.$nextTick(retry)
     },
     
     // 取消当前操作
     cancelOperation() {
-      if (this.currentRebuilder) {
-        this.currentRebuilder.abort()
-        this.$message.info(this.$t('sysStatus.cancellingRebuild'))
-      }
-      if (this.currentBackupGenerator) {
-        this.currentBackupGenerator.abort()
-        this.$message.info(this.$t('sysStatus.cancellingRebuild'))
-      }
-      if (this.currentRestoreProcessor) {
-        this.currentRestoreProcessor.abort()
-        this.$message.info(this.$t('sysStatus.cancellingRebuild'))
-      }
-    },
-    
-    // 重试操作
-    retryOperation() {
-      this.processingError = null
-      if (this.rebuilding) {
-        this.rebuilding = false
-        this.isProcessing = false
-        this.$nextTick(() => {
-          this.rebuildIndex()
-        })
-      } else if (this.backing) {
-        this.backing = false
-        this.isProcessing = false
-        this.$nextTick(() => {
-          this.backupData()
-        })
-      }
+      const operation = this.currentRebuilder || this.currentBackupGenerator || this.currentRestoreProcessor
+      operation.abort()
+      this.$message.info(this.$t('sysStatus.cancellingOperation'))
     },
     
     // 关闭错误提示
@@ -1539,19 +1526,9 @@ export default {
 </script>
 
 <style scoped>
-/* 时钟字体仅在系统状态页按需加载。 */
-@font-face {
-  font-family: 'UnidreamLED';
-  src: url('@/assets/fonts/UnidreamLED.ttf') format('truetype');
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-}
-
 .status-panel {
   --status-section-gap: 30px;
   background: transparent;
-  min-height: 100vh;
 }
 
 /* 动态问候与系统运行摘要 */
@@ -1815,7 +1792,7 @@ export default {
 
 .card-title {
   font-size: 14px;
-  color: #666;
+  color: var(--el-text-color-regular);
   margin-bottom: 8px;
   font-weight: 500;
 }
@@ -1829,9 +1806,40 @@ export default {
 
 .card-subtitle {
   font-size: 11px;
+  line-height: 1.5;
+  min-height: 1.5em;
   color: var(--el-text-color-secondary);
   margin-top: 4px;
   opacity: 0.8;
+}
+
+.stat-placeholder {
+  display: block;
+  width: min(100%, 4ch);
+  height: 1em;
+  margin-inline: auto;
+  color: transparent;
+  border-radius: 6px;
+  background: var(--el-text-color-primary);
+}
+
+/* 日期和时间按实际文字宽度换行，每行保留完整圆角。 */
+.time-placeholder {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: .28em;
+}
+
+.time-placeholder .stat-placeholder {
+  width: auto;
+  height: .84em;
+  margin: .08em 0;
+}
+
+.card-subtitle .stat-placeholder {
+  width: 5em;
+  height: 1.5em;
 }
 
 /* 图表区域 */
@@ -1890,14 +1898,6 @@ export default {
   gap: 8px;
 }
 
-.trend-controls {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
 .trend-calendar-btn {
   width: 32px;
   min-width: 32px;
@@ -1941,23 +1941,7 @@ html.dark .trend-calendar-btn:hover {
   overflow: hidden;
 }
 
-.trend-group-switch {
-  flex-shrink: 0;
-  height: 32px;
-  display: flex;
-}
-
-.trend-group-switch :deep(.el-radio-button__inner) {
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-  padding: 0 14px;
-}
-
 .chart-content.trend-chart-content {
-  min-height: 320px;
   padding: 0;
   margin: 0;
   min-width: 0;
@@ -1980,8 +1964,10 @@ html.dark .trend-calendar-btn:hover {
   max-width: 100% !important;
 }
 
-.trend-empty-state {
-  height: 320px;
+.settings-skeleton.line-chart-wrapper {
+  background: linear-gradient(to top, var(--el-text-color-primary) 1px, transparent 1px) 0 0 / 100% 20%;
+  border-bottom: 1px solid var(--el-text-color-primary);
+  box-sizing: border-box;
 }
 
 .chart-content {
@@ -1995,9 +1981,13 @@ html.dark .trend-calendar-btn:hover {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 160px;
+  height: 210px;
   color: var(--el-text-color-secondary);
   font-size: 14px;
+}
+
+.trend-empty-state {
+  height: 320px;
 }
 
 .empty-state .fa-icon {
@@ -2069,6 +2059,24 @@ html.dark .trend-calendar-btn:hover {
   box-sizing: content-box;
   overflow: visible;
   isolation: isolate;
+}
+
+.settings-skeleton .pie-chart-wrapper::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 24px solid var(--el-text-color-primary);
+}
+
+.settings-skeleton .chart-legend::before,
+.settings-skeleton .chart-legend::after {
+  content: "";
+  height: 33px;
+  border-radius: 8px;
+  background: var(--el-text-color-primary);
 }
 
 .chart-center-text {
@@ -2573,6 +2581,10 @@ html.dark .legend-item:hover {
     padding: 0 8px 30px;
   }
 
+  .status-hero-summary {
+    min-height: 2lh;
+  }
+
   .status-hero-time-card {
     width: 100%;
     min-width: 0;
@@ -2602,26 +2614,12 @@ html.dark .legend-item:hover {
     width: 100%;
   }
 
-  .trend-controls {
-    width: 100%;
-    justify-content: stretch;
-  }
-
   .trend-date-dialog :deep(.el-dialog__body) {
     padding: 12px 14px 18px;
   }
 
   .trend-group-switch {
     width: 100%;
-  }
-
-  .trend-group-switch :deep(.el-radio-button) {
-    flex: 1;
-  }
-
-  .trend-group-switch :deep(.el-radio-button__inner) {
-    width: 100%;
-    padding: 0 10px;
   }
 
   .line-chart-wrapper,

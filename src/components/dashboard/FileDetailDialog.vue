@@ -1,58 +1,47 @@
 <template>
     <el-dialog :title="$t('fileDetail.title')" v-model="visible" :width="dialogWidth" class="file-detail-dialog" @open="resetDetailView" @opened="handleDetailOpened">
         <div ref="detailStart" class="detail-actions">
-            <div v-if="!isEditing" class="detail-toolbar" @mouseleave="actionsHovered = false">
-                <div
-                    id="file-detail-extra-actions"
-                    class="detail-secondary-actions"
-                    :class="{ 'is-expanded': actionsExpanded }"
-                    :style="{ '--secondary-actions-width': `${secondaryWidth}px` }"
-                    :aria-hidden="!actionsExpanded"
-                    :inert="!actionsExpanded"
-                >
-                    <div ref="secondaryContent" class="detail-secondary-content">
-                        <el-button type="primary" @click="$emit('tagManagement')" round size="small" class="detail-action">
-                            <font-awesome-icon icon="tags" style="margin-right: 3px;"></font-awesome-icon> {{ $t('fileDetail.tags') }}
+            <template v-if="!isEditing">
+                <el-dropdown :key="file?.name" trigger="click" placement="bottom-start" :show-arrow="false"
+                    :max-height="340" @command="runTool">
+                    <el-button class="toolbox-trigger" :aria-label="$t('fileDetail.toolbox')">
+                        <font-awesome-icon icon="th-large" />
+                        <font-awesome-icon icon="chevron-down" class="toolbox-arrow" />
+                    </el-button>
+                    <template #dropdown>
+                        <el-dropdown-menu class="file-toolbox">
+                            <el-dropdown-item v-for="tool in tools" :key="tool.id" :command="tool.id"
+                                :divided="tool.divided" :disabled="tool.disabled">
+                                <font-awesome-icon :icon="tool.icon" class="tool-icon" />
+                                {{ $t('fileDetail.' + tool.label) }}
+                            </el-dropdown-item>
+                        </el-dropdown-menu>
+                    </template>
+                </el-dropdown>
+                <div class="detail-shortcuts">
+                    <el-tooltip :content="$t('fileDetail.download')" placement="top">
+                        <el-button text :aria-label="$t('fileDetail.download')" @click="$emit('download')">
+                            <font-awesome-icon icon="download" />
                         </el-button>
-                        <el-button type="primary" @click="$emit('block')" round size="small" class="detail-action">
-                            <font-awesome-icon icon="ban" style="margin-right: 3px;"></font-awesome-icon> {{ $t('fileDetail.blacklist') }}
+                    </el-tooltip>
+                    <el-tooltip :content="$t('fileDetail.edit')" placement="top">
+                        <el-button text :aria-label="$t('fileDetail.edit')" @click="startEdit">
+                            <font-awesome-icon icon="edit" />
                         </el-button>
-                        <el-button type="primary" @click="$emit('white')" round size="small" class="detail-action">
-                            <font-awesome-icon icon="shield-alt" style="margin-right: 3px;"></font-awesome-icon> {{ $t('fileDetail.whitelist') }}
+                    </el-tooltip>
+                    <el-tooltip :content="$t('fileDetail.deleteBtn')" placement="top">
+                        <el-button text type="danger" :aria-label="$t('fileDetail.deleteBtn')" @click="$emit('delete')">
+                            <font-awesome-icon icon="trash-alt" />
                         </el-button>
-                        <el-button type="info" @click="openRenameDialog()" round size="small" class="detail-action">
-                            <font-awesome-icon icon="i-cursor" style="margin-right: 3px;"></font-awesome-icon> {{ $t('fileDetail.rename') }}
-                        </el-button>
-                    </div>
+                    </el-tooltip>
                 </div>
-                <el-button
-                    circle size="small" class="detail-action detail-actions-toggle"
-                    :type="actionsPinned ? 'primary' : 'default'"
-                    :aria-label="$t(actionsPinned ? 'fileDetail.collapseActions' : 'fileDetail.expandActions')"
-                    :aria-expanded="actionsExpanded"
-                    :aria-pressed="actionsPinned"
-                    aria-controls="file-detail-extra-actions"
-                    @mouseenter="actionsHovered = true"
-                    @click="toggleActions"
-                >
-                    <font-awesome-icon icon="chevron-left" :class="{ 'actions-arrow-expanded': actionsExpanded }"/>
+            </template>
+            <template v-else>
+                <el-button :disabled="editSaving" @click="cancelEdit">{{ $t('fileDetail.cancel') }}</el-button>
+                <el-button type="primary" :loading="editSaving" :disabled="metadataSaving && !editSaving" @click="saveMetadata()">
+                    {{ $t('fileDetail.save') }}
                 </el-button>
-                <el-button type="primary" @click="$emit('download')" round size="small" class="detail-action">
-                    <font-awesome-icon icon="download" style="margin-right: 3px;"></font-awesome-icon> {{ $t('fileDetail.download') }}
-                </el-button>
-                <el-button type="warning" @click="startEdit()" round size="small" class="detail-action">
-                    <font-awesome-icon icon="edit" style="margin-right: 3px;"></font-awesome-icon> {{ $t('fileDetail.edit') }}
-                </el-button>
-                <el-button type="danger" @click="$emit('delete')" round size="small" class="detail-action">
-                    <font-awesome-icon icon="trash-alt" style="margin-right: 3px;"></font-awesome-icon> {{ $t('fileDetail.deleteBtn') }}
-                </el-button>
-            </div>
-            <el-button type="success" @click="saveMetadata()" round size="small" class="detail-action" v-if="isEditing" :loading="editSaving" :disabled="metadataSaving && !editSaving">
-                <font-awesome-icon icon="save" style="margin-right: 3px;" v-if="!editSaving"></font-awesome-icon> {{ $t('fileDetail.save') }}
-            </el-button>
-            <el-button @click="cancelEdit()" round size="small" class="detail-action" v-if="isEditing">
-                {{ $t('fileDetail.cancel') }}
-            </el-button>
+            </template>
         </div>
         <div class="link-section">
             <el-tabs v-model="activeTab">
@@ -60,13 +49,26 @@
                     <el-input :model-value="entry.value" :aria-label="entry.label" readonly @click="handleUrlClick"></el-input>
                 </el-tab-pane>
             </el-tabs>
-            <div class="link-content-picker">
-                <span class="link-label">{{ $t('settings.linkContent') }}</span>
-                <el-radio-group v-model="selectedContent" :aria-label="$t('settings.linkContent')">
-                    <el-radio v-for="content in availableContents" :key="content" :label="content">
-                        {{ contentLabel(content) }}
-                    </el-radio>
-                </el-radio-group>
+            <div class="link-pickers">
+                <div class="link-content-picker">
+                    <span class="link-label">{{ $t('settings.linkContent') }}</span>
+                    <el-select v-if="viewportWidth <= 540 && availableContents.length > 1"
+                        v-model="selectedContent" :aria-label="$t('settings.linkContent')">
+                        <el-option v-for="content in availableContents" :key="content" :value="content" :label="contentLabel(content)" />
+                    </el-select>
+                    <el-radio-group v-else v-model="selectedContent" :aria-label="$t('settings.linkContent')">
+                        <el-radio v-for="content in availableContents" :key="content" :label="content">
+                            {{ contentLabel(content) }}
+                        </el-radio>
+                    </el-radio-group>
+                </div>
+                <div v-if="selectedContent !== 'tgId'" class="link-content-picker">
+                    <span class="link-label">{{ $t('settings.descriptionContent') }}</span>
+                    <el-radio-group v-model="selectedDescription" :aria-label="$t('settings.descriptionContent')">
+                        <el-radio value="title">{{ $t('settings.linkTitle') }}</el-radio>
+                        <el-radio value="description" :disabled="!hasDescription">{{ $t('settings.linkDescription') }}</el-radio>
+                    </el-radio-group>
+                </div>
             </div>
             <p v-if="contentFallback" class="link-content-hint">{{ $t('settings.linkContentFallback') }}</p>
         </div>
@@ -83,8 +85,8 @@
                         v-else-if="isImage && !previewFailed"
                         :key="`image:${fileLink}`"
                         :src="fileLink"
-                        :preview-src-list="[fileLink]"
-                        :preview-teleported="true"
+                        :alt="file.metadata?.Description || file.metadata?.FileName || file.name"
+                        @click="$emit('preview')"
                         fit="contain"
                         class="image-preview"
                         @load="handleMediaLoad"
@@ -152,16 +154,29 @@
                     <el-tag disable-transitions size="small" :type="accessTagType" style="margin-right: 6px;">{{ accessType }}</el-tag>
                     <span>{{ file?.metadata?.Label || $t('fileDetail.noTags') }}</span>
                 </el-descriptions-item>
-                <el-descriptions-item :label="$t('fileDetail.uploadIP')">{{ file?.metadata?.UploadIP || $t('fileDetail.unknown') }}</el-descriptions-item>
-                <el-descriptions-item :label="$t('fileDetail.uploadAddressLabel')">{{ file?.metadata?.UploadAddress || $t('fileDetail.unknown') }}</el-descriptions-item>
+                <el-descriptions-item v-if="file?.metadata?.UploadIP" :label="$t('fileDetail.uploadIP')">
+                    {{ file.metadata.UploadIP }}
+                </el-descriptions-item>
+                <el-descriptions-item v-if="file?.metadata?.UploadAddress && file.metadata.UploadAddress !== '未知'" :label="$t('fileDetail.uploadAddressLabel')">
+                    {{ file.metadata.UploadAddress }}
+                </el-descriptions-item>
                 <el-descriptions-item :label="$t('fileDetail.fileTags')">
                     <div v-if="file?.metadata?.Tags && file?.metadata?.Tags.length > 0" style="display: flex; flex-wrap: wrap; gap: 5px;">
                         <el-tag v-for="tag in file?.metadata?.Tags" :key="tag" disable-transitions size="small">{{ tag }}</el-tag>
                     </div>
                     <span v-else style="color: var(--el-text-color-secondary);">{{ $t('fileDetail.noTags') }}</span>
                 </el-descriptions-item>
+                <el-descriptions-item v-if="isImage && (isEditing || file.metadata?.Description)"
+                    :label="$t('sysAI.description')" :span="descColumn">
+                    <el-input v-if="isEditing" v-model="editForm.Description" type="textarea" :disabled="editSaving"
+                        :autosize="{ minRows: 2, maxRows: 5 }" :placeholder="$t('fileDetail.descriptionPlaceholder')"
+                        :aria-label="$t('sysAI.description')" :maxlength="descriptionLimit" show-word-limit />
+                    <span v-else>{{ file.metadata.Description }}</span>
+                </el-descriptions-item>
             </el-descriptions>
         </div>
+        <ImageTextDialog v-if="imageTask" :file="file" :feature="imageTask" :saving="editSaving" :description-limit="descriptionLimit"
+            @save="saveMetadata" @close="imageTask = ''" />
         <!-- 重命名弹窗 -->
         <el-dialog
             v-model="showRenameDialog"
@@ -188,25 +203,29 @@
 </template>
 
 <script>
+import ImageTextDialog from './ImageTextDialog.vue';
+import { apiJSON, aiErrorText, supportsImageAnalysis } from '@/utils/ai';
 import { useExpiryClock } from '@/utils/dashboard/useExpiryClock';
-import { ElMessage } from 'element-plus';
-import { ref } from 'vue';
-import { useElementSize, useWindowSize } from '@vueuse/core';
+import { toast } from '@/utils/toast';
+import { useWindowSize } from '@vueuse/core';
+import { requireOk, showRequestError } from '@/utils/requestError';
 import fetchWithAuth from '@/utils/fetchWithAuth';
 import { validateFileId } from '@/utils/fileIdValidator';
 import { isImageFile, isVideoFile, isAudioFile } from '@/utils/mimeTypes';
-import { LINK_FORMATS, LINK_CONTENT_LABELS, getAvailableLinkContents, getLinkContentGroup, getPreferredLinkContent, buildManagementFileLinks } from '@/utils/dashboard/fileLinks';
+import {
+    LINK_FORMATS, LINK_CONTENT_LABELS, getAvailableLinkContents, getLinkContentGroup,
+    getPreferredLinkContent, getFileDescription, buildManagementFileLinks
+} from '@/utils/dashboard/fileLinks';
 import { createDetailPreviewMotion } from '@/utils/dashboard/detailPreviewMotion';
 import { formatExpiresAt, getExpiresAt, isExpired, isFileExpirySupported } from '@/utils/fileExpiry';
 
 export default {
     name: 'FileDetailDialog',
+    components: { ImageTextDialog },
     setup() {
         const { width: viewportWidth } = useWindowSize();
-        const secondaryContent = ref(null);
-        const { width: secondaryWidth } = useElementSize(secondaryContent);
         const detailMotion = createDetailPreviewMotion();
-        return { viewportWidth, secondaryContent, secondaryWidth, detailMotion, expiryNow: useExpiryClock() };
+        return { viewportWidth, detailMotion, expiryNow: useExpiryClock() };
     },
     props: {
         modelValue: { type: Boolean, default: false },
@@ -214,16 +233,16 @@ export default {
         fileLink: { type: String, default: '' },
         rootUrl: { type: String, default: '' },
         defaultFormat: { type: String, default: 'originUrl' },
-        contentPreferences: { type: Object, default: () => ({}) }
+        contentPreferences: { type: Object, default: () => ({}) },
+        descriptionPreference: { type: String, default: 'title' }
     },
-    emits: ['update:modelValue', 'download', 'tagManagement', 'block', 'white', 'delete', 'metadataUpdated', 'fileRenamed'],
+    emits: ['update:modelValue', 'preview', 'download', 'tagManagement', 'block', 'white', 'delete', 'metadataUpdated', 'fileRenamed'],
     watch: {
         visible(val) {
             this.dialogOpened = false;
             this.detailMotion.cancel();
             this.contentOverride = null;
-            this.actionsHovered = false;
-            this.actionsPinned = false;
+            this.descriptionOverride = null;
             if (val) {
                 this.activeFormat = this.defaultFormat;
                 // 同一媒体重开时保留已知尺寸；缓存图片不会保证再次触发 load。
@@ -232,18 +251,20 @@ export default {
                 this.resetDetailView();
             }
             if (!val) {
-                // 关闭弹窗时退出编辑状态
                 this.isEditing = false;
+                this.imageTask = '';
                 this.resetExpiryEdit();
             }
         },
         'file.name'() {
+            this.isEditing = false;
+            this.imageTask = '';
+            if (this.visible && this.dialogOpened) this.loadImageFeatures();
             // 切换文件时放弃上一个文件的有效期编辑，进行中的保存结果不再影响当前文件
             this.resetExpiryEdit();
             this.resetPreview();
             this.contentOverride = null;
-            this.actionsHovered = false;
-            this.actionsPinned = false;
+            this.descriptionOverride = null;
             this.activeFormat = this.defaultFormat;
             if (this.visible) this.resetDetailView();
         },
@@ -255,6 +276,7 @@ export default {
             this.$nextTick(() => { if (this.visible) this.detailMotion.play(layout, snapshot); });
         },
         defaultFormat(format) { this.activeFormat = format; },
+        descriptionPreference() { this.descriptionOverride = null; },
         contentPreferences: {
             handler() { this.contentOverride = null; },
             deep: true
@@ -263,15 +285,17 @@ export default {
     data() {
         return {
             contentOverride: null,
+            descriptionOverride: null,
             previewFailed: false,
             mediaReady: false,
             dialogOpened: false,
             loadedMediaSize: null,
-            actionsHovered: false,
-            actionsPinned: false,
             activeFormat: this.defaultFormat,
             isEditing: false,
+            imageFeatures: null,
+            imageTask: '',
             editForm: {
+                Description: '',
                 FileName: '',
                 FileType: ''
             },
@@ -294,8 +318,24 @@ export default {
         }
     },
     computed: {
-        actionsExpanded() {
-            return this.actionsHovered || this.actionsPinned;
+        descriptionLimit() {
+            return this.imageFeatures?.maxDescriptionLength ?? 50;
+        },
+        tools() {
+            const tools = [];
+            if (this.canAnalyze && this.imageFeatures?.description) {
+                tools.push({ id: 'description', label: 'generateDescription', icon: 'image', disabled: this.metadataSaving });
+            }
+            if (this.canAnalyze && this.imageFeatures?.ocr) {
+                tools.push({ id: 'ocr', label: 'ocr', icon: 'file-alt' });
+            }
+            tools.push(
+                { id: 'tagManagement', label: 'tags', icon: 'tags', divided: tools.length > 0 },
+                { id: 'rename', label: 'rename', icon: 'i-cursor' },
+                { id: 'block', label: 'blacklist', icon: 'ban', divided: true },
+                { id: 'white', label: 'whitelist', icon: 'shield-alt' }
+            );
+            return tools;
         },
         activeTab: {
             get() {
@@ -316,12 +356,22 @@ export default {
             },
             set(content) { this.contentOverride = content; }
         },
+        hasDescription() {
+            return Boolean(getFileDescription(this.file));
+        },
+        selectedDescription: {
+            get() {
+                if (!this.hasDescription) return 'title';
+                return this.descriptionOverride ?? this.descriptionPreference;
+            },
+            set(value) { this.descriptionOverride = value; }
+        },
         contentFallback() {
             const preferred = this.contentPreferences[getLinkContentGroup(this.file?.metadata)];
             return this.contentOverride === null && preferred && !this.availableContents.includes(preferred);
         },
         linkEntries() {
-            const { urls, content } = buildManagementFileLinks(this.file, this.rootUrl, this.selectedContent);
+            const { urls, content } = buildManagementFileLinks(this.file, this.rootUrl, this.selectedContent, this.selectedDescription);
             if (content === 'tgId') return [{ key: 'tgId', label: this.contentLabel('tgId'), value: urls.tgId }];
             const labels = { originUrl: this.$t('settings.rawLink'), mdUrl: 'Markdown', htmlUrl: 'HTML', bbUrl: 'BBCode' };
             return LINK_FORMATS.map(key => ({ key, label: labels[key], value: urls[key] || '' }));
@@ -362,6 +412,9 @@ export default {
         },
         isImage() {
             return isImageFile(this.file);
+        },
+        canAnalyze() {
+            return !this.fileExpired && supportsImageAnalysis(this.file);
         },
         // 当前文件是否有进行中的 metadata 保存
         metadataSaving() {
@@ -448,6 +501,7 @@ export default {
     methods: {
         handleDetailOpened() {
             this.dialogOpened = true;
+            this.loadImageFeatures();
             return this.resetDetailView();
         },
         resetDetailView() {
@@ -487,9 +541,10 @@ export default {
             this.mediaReady = false;
             this.previewFailed = true;
         },
-        toggleActions() {
-            this.actionsPinned = !this.actionsPinned;
-            this.actionsHovered = false;
+        runTool(command) {
+            if (command === 'description' || command === 'ocr') this.imageTask = command;
+            else if (command === 'rename') this.openRenameDialog();
+            else this.$emit(command);
         },
         contentLabel(content) {
             if (content === 'originUrl' && this.file?.metadata?.Channel === 'External') return this.$t('settings.externalLink');
@@ -504,7 +559,7 @@ export default {
             const input = e.target;
             input.select();
             navigator.clipboard.writeText(input.value).then(() => {
-                ElMessage.success(this.$t('fileDetail.linkCopied'));
+                toast.success(this.$t('fileDetail.linkCopied'));
             });
         },
         openImageLink() {
@@ -512,43 +567,60 @@ export default {
                 window.open(this.fileLink, '_blank');
             }
         },
+        async loadImageFeatures() {
+            if (this.imageFeatures || !this.isImage || this.fileExpired) return;
+            try {
+                this.imageFeatures = await apiJSON('/api/manage/ai/images');
+            } catch {
+                // 功能开关读取失败时仍可浏览和编辑文件，下次打开详情时重试。
+            }
+        },
         startEdit() {
+            this.editForm.Description = this.file?.metadata?.Description || '';
             this.editForm.FileName = this.file?.metadata?.FileName || '';
             this.editForm.FileType = this.file?.metadata?.FileType || '';
             this.isEditing = true;
         },
         cancelEdit() {
             this.isEditing = false;
-            this.editForm.FileName = this.file?.metadata?.FileName || '';
-            this.editForm.FileType = this.file?.metadata?.FileType || '';
         },
-        async saveMetadata() {
+        async saveMetadata(generated) {
             const fileId = this.file.name;
             if (this.metadataSavingIds[fileId]) return;
+            const fields = generated || { FileName: this.editForm.FileName, FileType: this.editForm.FileType };
+            if (!generated && this.isImage && this.editForm.Description !== (this.file.metadata?.Description || '')) {
+                fields.Description = this.editForm.Description;
+            }
             this.metadataSavingIds[fileId] = 'fields';
             try {
-                const response = await fetchWithAuth(`/api/manage/metadata/${fileId}`, {
+                const path = fileId.split('/').map(encodeURIComponent).join('/');
+                const response = await fetchWithAuth(`/api/manage/metadata/${path}`, {
                     method: 'PATCH',
                     headers: {
                         'Content-Type': 'application/json'
                     },
-                    body: JSON.stringify({ FileName: this.editForm.FileName, FileType: this.editForm.FileType })
+                    body: JSON.stringify(fields)
                 });
 
+                requireOk(response, { allowBusinessErrors: true });
                 if (response.ok) {
                     const data = await response.json();
                     // 返回时如果已切换到其他文件，只同步列表数据并在提示中注明文件，不改动当前文件的编辑状态
                     const isCurrent = this.file?.name === fileId;
-                    ElMessage.success(isCurrent ? this.$t('fileDetail.metadataSaved') : `${fileId}: ${this.$t('fileDetail.metadataSaved')}`);
-                    if (isCurrent) this.isEditing = false;
+                    toast.success(isCurrent ? this.$t('fileDetail.metadataSaved') : `${fileId}: ${this.$t('fileDetail.metadataSaved')}`);
+                    if (isCurrent) {
+                        this.isEditing = false;
+                        this.imageTask = '';
+                    }
                     this.$emit('metadataUpdated', fileId, data.metadata);
                 } else {
                     const error = await response.json().catch(() => ({}));
+                    if (error.error?.code) throw new Error(aiErrorText(error.error, this.$t, this.$te));
                     throw new Error(error.message || this.$t('fileDetail.metadataSaveFailed'));
                 }
             } catch (error) {
                 console.error('Error saving metadata:', error);
-                ElMessage.error(error.message || this.$t('fileDetail.metadataSaveFailed'));
+                showRequestError(toast, error, error.message || this.$t('fileDetail.metadataSaveFailed'));
             } finally {
                 delete this.metadataSavingIds[fileId];
             }
@@ -571,7 +643,7 @@ export default {
         async saveExpiry(value) {
             const expiresAt = value === null ? null : Number(value);
             if (expiresAt !== null && !(expiresAt > Date.now())) {
-                ElMessage.error(this.$t('fileExpiry.mustBeFuture'));
+                toast.error(this.$t('fileExpiry.mustBeFuture'));
                 return;
             }
             // 请求发出时固定文件 ID；返回时如果已切换到其他文件，只同步列表数据并在提示中注明文件，不改动当前弹窗
@@ -587,6 +659,7 @@ export default {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ ExpiresAt: expiresAt })
                 });
+                requireOk(response, { allowBusinessErrors: true });
                 if (!response.ok) {
                     const error = await response.json().catch(() => ({}));
                     throw new Error(response.status === 409
@@ -595,13 +668,13 @@ export default {
                 }
                 const data = await response.json();
                 this.$emit('metadataUpdated', fileId, data.metadata);
-                ElMessage.success(isCurrent() ? this.$t('fileExpiry.updated') : `${fileId}: ${this.$t('fileExpiry.updated')}`);
+                toast.success(isCurrent() ? this.$t('fileExpiry.updated') : `${fileId}: ${this.$t('fileExpiry.updated')}`);
                 if (isCurrent()) {
                     this.expiryEditing = false;
                 }
             } catch (error) {
                 const message = error.message || this.$t('fileExpiry.updateFailed');
-                ElMessage.error(isCurrent() ? message : `${fileId}: ${message}`);
+                showRequestError(toast, error, isCurrent() ? message : `${fileId}: ${message}`);
             } finally {
                 delete this.metadataSavingIds[fileId];
             }
@@ -643,9 +716,10 @@ export default {
                     body: JSON.stringify({ newFileId: this.renameForm.newFileId })
                 });
 
+                requireOk(response, { allowBusinessErrors: true });
                 if (response.ok) {
                     const data = await response.json();
-                    ElMessage.success(this.$t('fileDetail.renameSuccess'));
+                    toast.success(this.$t('fileDetail.renameSuccess'));
                     this.showRenameDialog = false;
                     this.$emit('fileRenamed', oldFileId, this.renameForm.newFileId, data.metadata);
                 } else if (response.status === 409) {
@@ -660,7 +734,7 @@ export default {
                 }
             } catch (error) {
                 console.error('Error renaming file:', error);
-                ElMessage.error(error.message || this.$t('fileDetail.renameFailed'));
+                showRequestError(toast, error, error.message || this.$t('fileDetail.renameFailed'));
             } finally {
                 this.renameSaving = false;
             }
@@ -673,12 +747,17 @@ export default {
 .link-section {
     margin-bottom: 16px;
 }
-.link-content-picker {
+.link-pickers {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 16px;
+    gap: 4px 32px;
     margin-top: 12px;
+}
+.link-content-picker {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    min-width: 0;
 }
 .link-content-picker :deep(.el-radio-group) {
     display: flex;
@@ -692,9 +771,9 @@ export default {
     white-space: normal;
 }
 .link-label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-shrink: 0;
+    text-align: left;
+    line-height: 32px;
     font-size: 13px;
     color: var(--el-text-color-regular);
 }
@@ -703,55 +782,33 @@ export default {
     font-size: 12px;
     line-height: 1.6;
 }
-.detail-actions {
-    display: flex;
-    justify-content: right;
-    margin-bottom: 10px;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-.detail-toolbar,
-.detail-secondary-content {
+.detail-actions,
+.detail-shortcuts {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 8px;
-    max-width: 100%;
+    gap: 6px;
 }
-.detail-secondary-actions {
-    min-width: 0;
-    max-width: 0;
-    opacity: 0;
-    visibility: hidden;
-    overflow: hidden;
-    transition: max-width 260ms cubic-bezier(0.22, 1, 0.36, 1),
-        opacity 180ms ease, visibility 0s 260ms;
+.detail-actions { margin-bottom: 8px; }
+.detail-actions .el-dropdown { margin-right: auto; }
+.detail-actions .el-button { margin-left: 0; border-radius: 8px; }
+.toolbox-trigger { padding-inline: 10px; }
+.toolbox-trigger .toolbox-arrow {
+    margin-left: 8px;
+    font-size: 10px;
+    transition: transform 180ms ease;
 }
-.detail-secondary-actions.is-expanded {
-    max-width: var(--secondary-actions-width);
-    opacity: 1;
-    visibility: visible;
-    transition-delay: 0s;
+.toolbox-trigger[aria-expanded="true"] .toolbox-arrow { transform: rotate(180deg); }
+.tool-icon {
+    width: 16px;
+    margin-right: 10px;
+    color: var(--el-text-color-secondary);
 }
-.detail-secondary-content {
-    /* Keep the content against the arrow while its container opens to the left. */
-    justify-self: end;
-    width: max-content;
-    max-width: none;
-    min-width: 0;
-    min-height: 0;
-    overflow: hidden;
-    flex-wrap: nowrap;
-}
-.detail-actions-toggle svg {
-    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.actions-arrow-expanded {
-    transform: scaleX(-1);
-}
-.detail-action {
-    margin-left: 0 !important;
+.detail-shortcuts .el-button {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    font-size: 15px;
 }
 .detail-body-layout {
     --detail-content-radius: 12px;
@@ -1009,48 +1066,38 @@ export default {
     .video-preview {
         max-height: 300px;
     }
-    .detail-secondary-actions {
-        display: grid;
-        order: 1;
-        flex-basis: 100%;
-        max-width: 100%;
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: 0fr;
-        margin-top: 0;
-        transform: translateY(-4px);
-        transition: grid-template-rows 260ms cubic-bezier(0.22, 1, 0.36, 1),
-            margin-top 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease,
-            transform 260ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s 260ms;
-    }
-    .detail-secondary-actions.is-expanded {
-        max-width: 100%;
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: 1fr;
-        margin-top: 8px;
-        transform: translateY(0);
-        transition-delay: 0s;
-    }
-    .detail-secondary-content {
-        justify-self: stretch;
-        width: auto;
-        flex-wrap: wrap;
-        justify-content: center;
-    }
-    .detail-toolbar {
-        width: 100%;
-        justify-content: center;
-        row-gap: 0;
-    }
-    .detail-actions {
-        justify-content: center;
-    }
+    .detail-shortcuts { gap: 2px; }
     .file-detail-metadata :deep(.el-descriptions__body .el-descriptions__table.is-bordered .el-descriptions__cell) {
         padding: 10px 12px;
     }
 }
+@media (max-width: 540px) {
+    .link-pickers {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 8px 10px;
+    }
+    .link-content-picker {
+        display: contents;
+    }
+    .link-content-picker :deep(.el-radio-group) {
+        column-gap: 8px;
+    }
+    .link-content-picker :deep(.el-radio__label) {
+        padding-left: 5px;
+    }
+}
+@media (max-width: 480px) {
+    .link-section :deep(.el-tabs__item) {
+        padding-inline: clamp(4px, 5vw - 12px, 12px);
+        font-size: 13px;
+    }
+    .file-detail-metadata :deep(.el-descriptions__label) {
+        width: 100px !important;
+    }
+}
 @media (prefers-reduced-motion: reduce) {
-    .detail-secondary-actions,
-    .detail-actions-toggle svg,
+    .toolbox-trigger .toolbox-arrow,
     .preview-content > .image-preview,
     .preview-content > .video-preview,
     .preview-content > .audio-preview,

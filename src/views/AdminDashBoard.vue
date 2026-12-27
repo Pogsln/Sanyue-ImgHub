@@ -1,63 +1,62 @@
 <template>
     <div class="container">
-        <el-container direction="vertical">
+        <el-container direction="vertical" class="dashboard-layout">
             <AdminHeader active-tab="dashboard" show-link-format @link-format="showUrlDialog = true">
                 <template #search>
                     <div class="search-area">
-                        <div class="search-card" :class="{ 'is-settings-open': searchSettingsOpen }">
-                            <el-input ref="searchInput" v-model="tempSearch" size="small" :placeholder="$t('dashboard.searchPlaceholder')" @keyup.enter="handleSearch">
-                                <template #suffix>
-                                    <el-tooltip
-                                        ref="searchSettingsPopup"
-                                        :trigger="isMobileViewport() ? [] : 'hover'"
-                                        placement="bottom-start"
-                                        effect="light"
-                                        popper-class="el-dropdown__popper search-settings-popper"
-                                        :popper-style="{ padding: '0' }"
-                                        :focus-on-target="false"
-                                        :focus-on-show="false"
-                                        persistent
-                                        :show-after="150"
-                                        :hide-after="150"
-                                        @before-show="searchSettingsOpen = true"
-                                        @hide="searchSettingsOpen = false"
+                        <AdminSearchInput ref="searchInput" v-model="tempSearch" :expanded="searchSettingsOpen"
+                            :placeholder="$t('dashboard.searchPlaceholder')" @keyup.enter="handleSearch">
+                            <el-tooltip
+                                ref="searchSettingsPopup"
+                                :trigger="viewportWidth <= 768 ? [] : 'hover'"
+                                :placement="viewportWidth <= 768 ? 'bottom-end' : 'bottom-start'"
+                                effect="light"
+                                popper-class="el-dropdown__popper search-settings-popper"
+                                :popper-style="{ padding: '0' }"
+                                :focus-on-target="false"
+                                :focus-on-show="false"
+                                persistent
+                                :show-after="150"
+                                :hide-after="150"
+                                @before-show="searchSettingsOpen = true"
+                                @show="$refs.searchSettingsPopup.updatePopper()"
+                                @hide="searchSettingsOpen = false"
+                            >
+                                <template #default>
+                                    <button
+                                        type="button"
+                                        class="search-icon-trigger"
+                                        :aria-label="$t('dashboard.searchPlaceholder')"
+                                        @mousedown.prevent
+                                        @pointerdown="handleSearchIconPointerDown"
+                                        @pointermove="handleSearchIconPointerMove"
+                                        @pointerup="cancelSearchIconPress"
+                                        @touchend="handleSearchIconTouchEnd"
+                                        @pointercancel="cancelSearchIconPress"
+                                        @pointerleave="cancelSearchIconPress"
+                                        @contextmenu.prevent
+                                        @click="handleSearchIconClick"
                                     >
-                                        <template #default>
-                                            <button
-                                                type="button"
-                                                class="search-icon-trigger"
-                                                :aria-label="$t('dashboard.searchPlaceholder')"
-                                                @mousedown.prevent
-                                                @pointerdown="handleSearchIconPointerDown"
-                                                @pointermove="handleSearchIconPointerMove"
-                                                @pointerup="cancelSearchIconPress"
-                                                @pointercancel="cancelSearchIconPress"
-                                                @pointerleave="cancelSearchIconPress"
-                                                @contextmenu.prevent
-                                                @click="handleSearchIconClick"
-                                            >
-                                                <font-awesome-icon icon="search" class="search-icon" />
-                                            </button>
-                                        </template>
-                                        <template #content>
-                                            <div class="el-dropdown-menu modern-dropdown-menu search-result-menu" role="group" :aria-label="$t('dashboard.searchResultDisplay')" @mousedown.prevent>
-                                                <div class="search-result-settings-title">{{ $t('dashboard.searchResultDisplay') }}</div>
-                                                <button type="button" class="el-dropdown-menu__item search-result-option" :aria-pressed="searchResultDisplay === 'folders'" @click="selectSearchResultDisplay('folders')">
-                                                    <font-awesome-icon icon="folder-open" class="search-result-option-icon" />
-                                                    <span>{{ $t('dashboard.searchResultFolders') }}</span>
-                                                    <font-awesome-icon v-if="searchResultDisplay === 'folders'" icon="check" class="search-result-option-check" />
-                                                </button>
-                                                <button type="button" class="el-dropdown-menu__item search-result-option" :aria-pressed="searchResultDisplay === 'expanded'" @click="selectSearchResultDisplay('expanded')">
-                                                    <font-awesome-icon icon="list" class="search-result-option-icon" />
-                                                    <span>{{ $t('dashboard.searchResultExpanded') }}</span>
-                                                    <font-awesome-icon v-if="searchResultDisplay === 'expanded'" icon="check" class="search-result-option-check" />
-                                                </button>
-                                            </div>
-                                        </template>
-                                    </el-tooltip>
+                                        <font-awesome-icon icon="search" class="search-icon" />
+                                    </button>
                                 </template>
-                            </el-input>
-                        </div>
+                                <template #content>
+                                    <div class="el-dropdown-menu modern-dropdown-menu search-result-menu" role="group" :aria-label="$t('dashboard.searchResultDisplay')" @mousedown.prevent>
+                                        <div class="search-result-settings-title">{{ $t('dashboard.searchResultDisplay') }}</div>
+                                        <button type="button" class="el-dropdown-menu__item search-result-option" :aria-pressed="searchResultDisplay === 'folders'" @click="selectSearchResultDisplay('folders')">
+                                            <font-awesome-icon icon="folder-open" class="search-result-option-icon" />
+                                            <span>{{ $t('dashboard.searchResultFolders') }}</span>
+                                            <font-awesome-icon v-if="searchResultDisplay === 'folders'" icon="check" class="search-result-option-check" />
+                                        </button>
+                                        <button type="button" class="el-dropdown-menu__item search-result-option" :aria-pressed="searchResultDisplay === 'expanded'" @click="selectSearchResultDisplay('expanded')">
+                                            <font-awesome-icon icon="list" class="search-result-option-icon" />
+                                            <span>{{ $t('dashboard.searchResultExpanded') }}</span>
+                                            <font-awesome-icon v-if="searchResultDisplay === 'expanded'" icon="check" class="search-result-option-check" />
+                                        </button>
+                                    </div>
+                                </template>
+                            </el-tooltip>
+                        </AdminSearchInput>
                         <FilterDropdown
                             v-model:filters="filters"
                             :channelNameOptions="channelNameOptions"
@@ -75,32 +74,18 @@
                     variant="breadcrumb"
                     @click="handleSelectPage"
                 />
-                <div
-                    class="breadcrumb-view-toggle"
-                    :class="{ 'is-list': viewMode === 'list' }"
-                    role="group"
-                >
-                    <button
-                        class="breadcrumb-view-button"
-                        :class="{ 'is-active': viewMode === 'card' }"
-                        type="button"
-                        :title="$t('dashboard.cardView')"
-                        :aria-pressed="viewMode === 'card'"
-                        @click="setViewMode('card')"
-                    >
-                        <font-awesome-icon icon="th-large" class="breadcrumb-view-icon"></font-awesome-icon>
-                    </button>
-                    <button
-                        class="breadcrumb-view-button"
-                        :class="{ 'is-active': viewMode === 'list' }"
-                        type="button"
-                        :title="$t('dashboard.listView')"
-                        :aria-pressed="viewMode === 'list'"
-                        @click="setViewMode('list')"
-                    >
-                        <font-awesome-icon icon="list" class="breadcrumb-view-icon"></font-awesome-icon>
-                    </button>
-                </div>
+                <el-segmented :model-value="viewMode" class="breadcrumb-view-toggle"
+                    :aria-label="$t('uploadHistory.switchView')" @change="setViewMode"
+                    :options="[
+                        { value: 'card', label: $t('dashboard.cardView'), icon: 'th-large' },
+                        { value: 'list', label: $t('dashboard.listView'), icon: 'list' }
+                    ]">
+                    <template #default="{ item }">
+                        <span :title="item.label" role="img" :aria-label="item.label">
+                            <font-awesome-icon :icon="item.icon" class="breadcrumb-view-icon"/>
+                        </span>
+                    </template>
+                </el-segmented>
                 <el-dropdown
                     trigger="click"
                     class="breadcrumb-sort-dropdown"
@@ -140,10 +125,12 @@
                     <template #dropdown>
                         <el-dropdown-menu class="sort-dropdown-menu">
                             <div class="sort-order-wrapper">
-                                <el-radio-group v-model="sortOrder" size="small" @change="setSortOrder">
-                                    <el-radio-button label="asc">{{ $t('dashboard.sortAsc') }}</el-radio-button>
-                                    <el-radio-button label="desc">{{ $t('dashboard.sortDesc') }}</el-radio-button>
-                                </el-radio-group>
+                                <el-segmented :model-value="sortOrder" size="small" block
+                                    :aria-label="$t('dashboard.sortOrder')" @change="setSortOrder"
+                                    :options="[
+                                        { value: 'asc', label: $t('dashboard.sortAsc') },
+                                        { value: 'desc', label: $t('dashboard.sortDesc') }
+                                    ]"/>
                             </div>
 
                             <el-divider class="sort-divider" />
@@ -199,9 +186,11 @@
                 class="content"
                 :class="{ 'is-drag-selecting': isDragging }"
                 ref="cardContainerRef"
-                @touchstart.passive="handlePageSwipeStart"
-                @touchend.passive="handlePageSwipeEnd"
-                @touchcancel.passive="resetPageSwipe"
+                @touchstart.passive="handleFileTouchStart"
+                @touchmove.passive="handleFileTouchMove"
+                @touchend="handleFileTouchEnd"
+                @touchcancel.passive="resetFileTouch"
+                @contextmenu="handleFileContextMenu"
             >
                 <!-- 加载骨架屏 -->
                 <SkeletonLoader v-if="loading" type="card" :count="pageSize" />
@@ -222,11 +211,9 @@
                         :disableTooltip="disableTooltip"
                         @enter="enterFolder(item.name)"
                         @copy="handleFolderCopy(item.name)"
-                        @move="handleMove(index, item.name)"
-                        @delete="handleDelete(index, item.name)"
-                        @touchstart="handleFolderTouchStart(item, index)"
-                        @touchend="handleTouchEnd"
-                        @touchmove="handleTouchEnd"
+                        @move="handleMove(item)"
+                        @delete="handleDelete(item)"
+                        :data-item-index="index"
                     />
                     <!-- 文件卡片 -->
                     <FileCard 
@@ -234,16 +221,14 @@
                         :item="item"
                         v-model:selected="item.selected"
                         :fileLink="getFileLink(item.name)"
-                        :previewSrcList="item.previewSrcList"
+                        @preview="openImagePreview(item, paginatedTableData)"
                         :disableTooltip="disableTooltip"
                         @detail="openDetailDialog(index, item.name)"
                         @copy="handleCopy(index, item.name)"
-                        @move="handleMove(index, item.name)"
-                        @delete="handleDelete(index, item.name)"
+                        @move="handleMove(item)"
+                        @delete="handleDelete(item)"
                         @download="handleDownload(item.name)"
-                        @touchstart="handleTouchStart(item, index)"
-                        @touchend="handleTouchEnd"
-                        @touchmove="handleTouchEnd"
+                        :data-item-index="index"
                     />
                 </template>
             </div>
@@ -253,9 +238,11 @@
                 class="list-view"
                 :class="{ 'is-drag-selecting': isDragging }"
                 ref="listContainerRef"
-                @touchstart.passive="handlePageSwipeStart"
-                @touchend.passive="handlePageSwipeEnd"
-                @touchcancel.passive="resetPageSwipe"
+                @touchstart.passive="handleFileTouchStart"
+                @touchmove.passive="handleFileTouchMove"
+                @touchend="handleFileTouchEnd"
+                @touchcancel.passive="resetFileTouch"
+                @contextmenu="handleFileContextMenu"
             >
                 <div class="list-header">
                     <div class="list-col list-col-checkbox">
@@ -296,12 +283,10 @@
                         @detail="openDetailDialog(index, item.name)"
                         @copy="handleCopy(index, item.name)"
                         @folderCopy="handleFolderCopy(item.name)"
-                        @move="handleMove(index, item.name)"
-                        @delete="handleDelete(index, item.name)"
+                        @move="handleMove(item)"
+                        @delete="handleDelete(item)"
                         @download="handleDownload(item.name)"
-                        @touchstart="isFolder(item) ? handleFolderTouchStart(item, index) : handleTouchStart(item, index)"
-                        @touchend="handleTouchEnd"
-                        @touchmove="handleTouchEnd"
+                        :data-item-index="index"
                     />
                 </template>
             </div>
@@ -328,7 +313,7 @@
                     <el-button
                         v-if="currentPage === Math.ceil(filteredTableData.length / pageSize)" 
                         type="primary" 
-                        @click="loadMoreData" 
+                        @click="loadMoreData()"
                         :loading="loading" 
                         class="load-more">
                         {{ $t('dashboard.loadMore') }}
@@ -355,6 +340,7 @@
             @action="handleBatchAction"
             @clear="clearSelection"
         />
+        <ImagePreview v-if="imagePreview" v-bind="imagePreview" @close="imagePreview = null" />
         <!-- 文件详情弹窗 -->
         <FileDetailDialog
             v-model="showdetailDialog"
@@ -363,6 +349,8 @@
             :root-url="rootUrl"
             :default-format="defaultUrlFormat"
             :content-preferences="defaultUrlContents"
+            :description-preference="defaultUrlDescription"
+            @preview="openImagePreview(detailFile, [detailFile])"
             @download="handleDownload(detailFile?.name)"
             @tagManagement="handleTagManagement(detailFile?.name)"
             @block="handleBlock(detailFile?.name)"
@@ -455,6 +443,26 @@
                 </div>
             </div>
 
+            <div class="dialog-section">
+                <div class="section-header">
+                    <span class="section-title">{{ $t('settings.descriptionPreference') }}</span>
+                    <el-tooltip placement="top" effect="light">
+                        <template #content>
+                            <ul class="tooltip-help-list">
+                                <li v-for="point in $t('settings.descriptionPreferenceTooltip').split('\n')" :key="point">{{ point }}</li>
+                            </ul>
+                        </template>
+                        <font-awesome-icon icon="question-circle" class="section-help-icon"/>
+                    </el-tooltip>
+                </div>
+                <div class="section-content">
+                    <el-radio-group v-model="defaultUrlDescription" class="link-content-options" :aria-label="$t('settings.descriptionPreference')">
+                        <el-radio value="title">{{ $t('settings.linkTitle') }}</el-radio>
+                        <el-radio value="description">{{ $t('settings.linkDescription') }}</el-radio>
+                    </el-radio-group>
+                </div>
+            </div>
+
             <div class="dialog-action">
                 <el-button type="primary" @click="showUrlDialog = false" class="confirm-btn">{{ $t('settings.confirm') }}</el-button>
             </div>
@@ -503,12 +511,15 @@
 import { mapGetters } from 'vuex';
 import JSZip from 'jszip';
 import AdminHeader from '@/components/dashboard/AdminHeader.vue';
+import AdminSearchInput from '@/components/dashboard/AdminSearchInput.vue';
 import TagManagementDialog from '@/components/dashboard/TagManagementDialog.vue';
 import BatchTagDialog from '@/components/dashboard/BatchTagDialog.vue';
 import SkeletonLoader from '@/components/dashboard/SkeletonLoader.vue';
 import FileCard from '@/components/dashboard/FileCard.vue';
+import ImagePreview from '@/components/dashboard/ImagePreview.vue';
 import FolderCard from '@/components/dashboard/FolderCard.vue';
 import MoveFileDialog from '@/components/dashboard/MoveFileDialog.vue';
+import { startTask } from '@/utils/toast';
 import FileListItem from '@/components/dashboard/FileListItem.vue';
 import FileDetailDialog from '@/components/dashboard/FileDetailDialog.vue';
 import DragSelectionOverlay from '@/components/dashboard/DragSelectionOverlay.vue';
@@ -518,7 +529,10 @@ import MobileDirectoryDrawer from '@/components/dashboard/MobileDirectoryDrawer.
 import DashboardCheckbox from '@/components/dashboard/DashboardCheckbox.vue';
 import FilterDropdown from '@/components/dashboard/FilterDropdown.vue';
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue';
+import { copyText } from '@/utils/copyText';
 import { fileManager } from '@/utils/fileManager';
+import { runFileOperation } from '@/utils/dashboard/fileOperations';
+import { requireOk, requestErrorMessage, showRequestError } from '@/utils/requestError';
 import fetchWithAuth from '@/utils/fetchWithAuth';
 import { validateFolderPath } from '@/utils/pathValidator';
 import backgroundManager from '@/mixins/backgroundManager';
@@ -570,9 +584,11 @@ data() {
         sortOrder: getStoredOption('sortOrder', SORT_ORDERS, 'desc'),
         isUploading: false,
         showdetailDialog: false,
+        imagePreview: null,
         detailFile: null,
         defaultUrlFormat: linkPreferences.format,
         defaultUrlContents: linkPreferences.contents,
+        defaultUrlDescription: linkPreferences.description,
         linkContentGroups: LINK_CONTENT_GROUPS,
         linkContentLabels: LINK_CONTENT_LABELS,
         showUrlDialog: false,
@@ -589,7 +605,6 @@ data() {
         mobileActionFile: null, // 当前移动端操作的文件
         mobileActionIndex: -1, // 当前移动端操作的文件索引
         mobileActionIsFolder: false, // 是否为文件夹操作
-        longPressTimer: null, // 长按计时器
         showMobileDirectoryDrawer: false, // 移动端目录抽屉
         jumpPage: '', // 跳转页码输入
         // 筛选相关状态（数组形式支持多选）
@@ -605,20 +620,23 @@ data() {
         // 移动文件对话框相关状态
         showMoveDialog: false, // 移动文件对话框
         moveTargetPath: '/', // 移动目标路径
-        moveFileKey: '', // 当前移动的文件key
-        moveFileIndex: -1, // 当前移动的文件索引
+        moveItems: [],
+        operationController: null,
+        refreshController: null,
+        syncController: null,
+        pageController: new AbortController(),
         isBatchMove: false, // 是否为批量移动
-        pageSwipeStartX: null,
-        pageSwipeStartY: null,
-        pageSwipeStartTime: 0
+        fileTouch: null
     }
 },
 components: {
     AdminHeader,
+    AdminSearchInput,
     TagManagementDialog,
     BatchTagDialog,
     SkeletonLoader,
     FileCard,
+    ImagePreview,
     FolderCard,
     FileListItem,
     FileDetailDialog,
@@ -686,15 +704,7 @@ computed: {
         const sortedData = this.sortData(this.filteredTableData);
         const start = (this.currentPage - 1) * this.pageSize;
         const end = start + this.pageSize;
-        let data = sortedData.slice(start, end);
-        // 增加previewSrcList属性，用于预览图片
-        const fullList = data.filter(file => this.isImage(file)).map(file => this.getFileLink(file.name));
-        data.forEach(file => {
-            if (this.isImage(file)) {
-                // 重新排序，索引大于等于当前索引的元素在前，否则在后
-                file.previewSrcList = fullList.slice(fullList.indexOf(this.getFileLink(file.name))).concat(fullList.slice(0, fullList.indexOf(this.getFileLink(file.name))));
-            }
-        });
+        const data = sortedData.slice(start, end);
         // 增加channelTag属性，用于显示渠道信息
         data.forEach(file => {
             if (file.metadata?.Channel === 'TelegramNew' || file.metadata?.Channel === 'Telegram') {
@@ -787,6 +797,7 @@ watch: {
     // Sync viewMode data property to the ref used by useDragSelect
     viewMode: {
         handler(newVal) {
+            this.resetFileTouch();
             this.viewModeRef = newVal;
         },
         immediate: true
@@ -794,6 +805,7 @@ watch: {
     // Sync paginatedTableData computed property to the ref used by useDragSelect
     paginatedTableData: {
         handler(newVal) {
+            this.resetFileTouch();
             this.itemsRef = newVal;
         },
         immediate: true
@@ -809,6 +821,9 @@ watch: {
     },
     defaultUrlFormat(newFormat) {
         localStorage.setItem('defaultUrlFormat', newFormat);
+    },
+    defaultUrlDescription(value) {
+        localStorage.setItem('defaultUrlDescription', value);
     },
     defaultUrlContents: {
         handler(contents) {
@@ -828,6 +843,17 @@ watch: {
     }
 },
 methods: {
+    openImagePreview(file, files) {
+        // 打开时固定当前页的图片顺序，避免列表刷新后切换到其他文件。
+        const images = files.filter(item => !this.isFolder(item) && this.isImage(item));
+        this.imagePreview = {
+            initialIndex: images.indexOf(file),
+            images: images.map(item => ({
+                src: this.getFileLink(item.name),
+                alt: item.metadata?.Description || item.metadata?.FileName || item.name
+            }))
+        };
+    },
     // 切换视图模式
     setViewMode(mode) {
         if (this.viewMode === mode) {
@@ -839,31 +865,6 @@ methods: {
     // 列表视图全选当前页
     handleSelectAllPage(val) {
         this.paginatedTableData.forEach(file => file.selected = val);
-    },
-    // 移动端长按开始
-    handleTouchStart(item, index) {
-        this.longPressTimer = setTimeout(() => {
-            this.mobileActionFile = item;
-            this.mobileActionIndex = index;
-            this.mobileActionIsFolder = false;
-            this.showMobileActionModal = true;
-        }, 500); // 500ms 长按触发
-    },
-    // 移动端长按结束/取消
-    handleTouchEnd() {
-        if (this.longPressTimer) {
-            clearTimeout(this.longPressTimer);
-            this.longPressTimer = null;
-        }
-    },
-    // 文件夹长按开始
-    handleFolderTouchStart(item, index) {
-        this.longPressTimer = setTimeout(() => {
-            this.mobileActionFile = item;
-            this.mobileActionIndex = index;
-            this.mobileActionIsFolder = true;
-            this.showMobileActionModal = true;
-        }, 500);
     },
     // 处理移动端操作
     handleMobileAction(action) {
@@ -887,10 +888,10 @@ methods: {
                 this.handleDownload(file.name);
                 break;
             case 'move':
-                this.handleMove(index, file.name);
+                this.handleMove(file);
                 break;
             case 'delete':
-                this.handleDelete(index, file.name);
+                this.handleDelete(file);
                 break;
             case 'tag':
                 this.handleTagManagement(file.name);
@@ -965,6 +966,10 @@ methods: {
         this.searchIconPressTimer = null;
         this.searchIconPressStart = null;
     },
+    handleSearchIconTouchEnd(event) {
+        // 长按后松手会合成一次点击，触发菜单的外部点击关闭。
+        if (this.searchIconLongPressed) event.preventDefault();
+    },
     handleSearchIconClick(event) {
         if (this.searchIconLongPressed) {
             event.preventDefault();
@@ -987,7 +992,7 @@ methods: {
         }
         if (this.hasSearchOrFilter) {
             this.currentPage = 1;
-            return this.refreshFileList();
+            return this.refreshFileList({ fast: true });
         }
     },
     handleSearch() {
@@ -1034,13 +1039,13 @@ methods: {
             this.searchExcludeTags = '';
         }
 
-        this.refreshFileList();
+        this.refreshFileList({ fast: true });
     },
     // 处理筛选变化（来自 FilterDropdown 组件）
     handleFilterChange({ type, filters }) {
         this.filters = filters;
         this.currentPage = 1; // 重置到第一页
-        this.refreshFileList();
+        this.refreshFileList({ fast: true });
     },
     // 清除所有筛选条件
     clearFilters() {
@@ -1052,7 +1057,7 @@ methods: {
             channelName: []
         };
         this.currentPage = 1;
-        this.refreshFileList();
+        this.refreshFileList({ fast: true });
     },
     // 从 API 获取所有渠道名称
     async extractChannelNames() {
@@ -1133,29 +1138,7 @@ methods: {
             });
     },
     handleDetailDelete(key) {
-        this.$confirm(this.$t('dashboard.deleteConfirm'), this.$t('dashboard.deleteConfirmTitle'), {
-        confirmButtonText: this.$t('dashboard.deleteConfirmOk'),
-        cancelButtonText: this.$t('dashboard.deleteConfirmCancel'),
-        type: 'warning'
-        }).then(() => {
-        fetchWithAuth(`/api/manage/delete/${key}`, { method: 'GET' })
-            .then(response => {
-            if (response.ok) {
-                const fileIndex = this.tableData.findIndex(file => file.name === key);
-                if (fileIndex !== -1) {
-                this.tableData.splice(fileIndex, 1);
-                }
-            } else {
-                return Promise.reject('Request failed');
-            }
-            })
-            .then(() => {
-            this.updateStats(-1, false);
-            this.$message.success(this.$t('dashboard.deleteSuccess'));
-            this.showdetailDialog = false;
-            })
-            .catch(() => this.$message.error(this.$t('dashboard.deleteFailed')));
-        }).catch(() => console.log('Delete cancelled'));
+        return this.confirmDelete([{ name: key, isFolder: false }]);
     },
     handleBlock(key) {
         this.$confirm(this.$t('dashboard.blockConfirm'), this.$t('dashboard.deleteConfirmTitle'), {
@@ -1163,21 +1146,16 @@ methods: {
             cancelButtonText: this.$t('dashboard.deleteConfirmCancel'),
             type: 'warning'
         }).then(() => {
-        fetchWithAuth(`/api/manage/block/${key}`, { method: 'GET' })
-            .then(response => {
-                if (response.ok) {
+            fetchWithAuth(`/api/manage/block/${key}`, { method: 'GET' })
+                .then(requireOk)
+                .then(() => {
                     const fileIndex = this.tableData.findIndex(file => file.name === key);
                     if (fileIndex !== -1) {
                         this.tableData[fileIndex].metadata.ListType = 'Block';
                     }
-                } else {
-                    return Promise.reject('Request failed');
-                }
-            })
-            .then(() => {
-                this.$message.success(this.$t('dashboard.blockSuccess'));
-            })
-            .catch(() => this.$message.error(this.$t('dashboard.blockFailed')));
+                    this.$message.success(this.$t('dashboard.blockSuccess'));
+                })
+                .catch(error => showRequestError(this.$message, error, this.$t('dashboard.blockFailed')));
         }).catch(
             () => console.log('Block cancelled')
         );
@@ -1188,191 +1166,175 @@ methods: {
             cancelButtonText: this.$t('dashboard.deleteConfirmCancel'),
             type: 'warning'
         }).then(() => {
-        fetchWithAuth(`/api/manage/white/${key}`, { method: 'GET' })
-            .then(response => {
-                if (response.ok) {
+            fetchWithAuth(`/api/manage/white/${key}`, { method: 'GET' })
+                .then(requireOk)
+                .then(() => {
                     const fileIndex = this.tableData.findIndex(file => file.name === key);
                     if (fileIndex !== -1) {
                         this.tableData[fileIndex].metadata.ListType = 'White';
                     }
-                } else {
-                    return Promise.reject('Request failed');
-                }
-            })
-            .then(() => {
-                this.$message.success(this.$t('dashboard.whiteSuccess'));
-            })
-            .catch(() => this.$message.error(this.$t('dashboard.whiteFailed')));
+                    this.$message.success(this.$t('dashboard.whiteSuccess'));
+                })
+                .catch(error => showRequestError(this.$message, error, this.$t('dashboard.whiteFailed')));
         }).catch(
             () => console.log('White cancelled')
         );
     },
-    handleDelete(index, key) {
-        // 判断是否为文件夹
-        const isFolder = this.tableData.find(file => file.name === key).isFolder;
-
-        this.$confirm(isFolder ? this.$t('dashboard.deleteFolderConfirm') : this.$t('dashboard.deleteFileConfirm'), this.$t('dashboard.deleteConfirmTitle'), {
-        confirmButtonText: this.$t('dashboard.deleteConfirmOk'),
-        cancelButtonText: this.$t('dashboard.deleteConfirmCancel'),
-        type: 'warning'
-        }).then(() => {
-        fetchWithAuth(`/api/manage/delete/${key}?folder=${isFolder}`, { method: 'GET' })
-            .then(response => {
-                if (response.ok) {
-                    const fileIndex = this.tableData.findIndex(file => file.name === key);
-                    if (fileIndex !== -1) {
-                        this.tableData.splice(fileIndex, 1);
-                    }
-                } else {
-                    return Promise.reject('Request failed');
-                }
-            })
-            .then(() => {
-                this.updateStats(-1, false);
-                fileManager.removeFile(key);
-                this.$message.success(this.$t('dashboard.deleteSuccess'));
-            })
-            .catch(() => this.$message.error(this.$t('dashboard.deleteFailed')));
-        }).catch(() => console.log('Delete cancelled'));
+    handleDelete(item) {
+        return this.confirmDelete([item]);
     },
     handleBatchDelete() {
-        this.$confirm(this.$t('dashboard.batchDeleteConfirm'), this.$t('dashboard.deleteConfirmTitle'), {
-        confirmButtonText: this.$t('dashboard.deleteConfirmOk'),
-        cancelButtonText: this.$t('dashboard.deleteConfirmCancel'),
-        type: 'warning'
-        }).then(() => {
-        const promises = this.selectedFiles.map(file => {
-            const isFolder = file.isFolder;
-            return fetchWithAuth(`/api/manage/delete/${file.name}?folder=${isFolder}`, { method: 'GET' });
-        });
-
-        Promise.all(promises)
-            .then(results => {
-                let successNum = 0;
-                results.forEach((response, index) => {
-                    if (response.ok) {
-                        successNum++;
-                        const fileIndex = this.tableData.findIndex(file => file.name === this.selectedFiles[index].name);
-                        if (fileIndex !== -1) {
-                            this.tableData.splice(fileIndex, 1);
-                        }
-                        fileManager.removeFile(this.selectedFiles[index].name);
-                    }
-                });
-                this.selectedFiles = [];
-                this.updateStats(-successNum, false);
-                this.$message.success(this.$t('dashboard.batchDeleteSuccess'));
-            })
-            .catch(() => this.$message.error(this.$t('dashboard.batchDeleteFailed')));
-        }).catch(() => console.log('Batch delete cancelled'));
+        return this.confirmDelete([...this.selectedFiles]);
     },
-    async handleBatchCopy() {
-        // 分离文件和文件夹
-        const files = this.selectedFiles.filter(item => !item.isFolder);
-        const folders = this.selectedFiles.filter(item => item.isFolder);
-        
-        // 如果有文件夹，显示加载状态
-        let loading = null;
-        if (folders.length > 0) {
-            loading = this.$loading({
-                lock: true,
-                text: this.$t('dashboard.fetchingFileList')
-            });
-        }
-        
+    operationInProgress() {
+        if (!this.operationController) return false;
+        this.$message.warning(this.$t('dashboard.operationInProgress'));
+        return true;
+    },
+    async confirmDelete(items) {
+        if (!items.length || this.operationInProgress()) return;
+        const [first] = items;
+        const message = items.length === 1
+            ? this.$t(first.isFolder ? 'dashboard.deleteFolderConfirm' : 'dashboard.deleteFileConfirm', { name: first.name })
+            : this.$t(items.some(item => item.isFolder) ? 'dashboard.batchDeleteConfirm' : 'dashboard.deleteFilesConfirm', { count: items.length });
         try {
-            // 收集所有文件（包括文件夹内的文件）
-            let allFiles = [...files];
-            
-            // 递归获取所有文件夹内的文件
+            await this.$confirm(message, this.$t('dashboard.deleteConfirm'), {
+                confirmButtonText: this.$t('common.delete'),
+                cancelButtonText: this.$t('dashboard.deleteConfirmCancel'),
+                type: 'warning'
+            });
+        } catch {
+            return;
+        }
+        return this.performFileOperation('delete', items);
+    },
+    async performFileOperation(action, items, dist) {
+        if (!items.length || this.pageController.signal.aborted || this.operationInProgress()) return;
+        const controller = new AbortController();
+        this.syncController?.abort();
+        this.operationController = controller;
+        const moving = action === 'move';
+        const summaryKey = moving ? 'dashboard.moveCount' : 'dashboard.deleteCount';
+        const label = this.$t(moving ? 'dashboard.movingFiles' : 'dashboard.deletingFiles');
+        const task = startTask(this.$message, label, this.pageController.signal);
+        const result = await runFileOperation(action, items, dist, task.progress, controller);
+        this.operationController = null;
+        if (result.interrupted?.code === 'AUTH_FAILED' || this.pageController.signal.aborted) {
+            task.close();
+            return;
+        }
+        if (!moving && result.completed + result.missing && items.some(item => item.name === this.detailFile?.name)) {
+            this.showdetailDialog = false;
+        }
+        const summary = result.completed ? this.$t(summaryKey, { count: result.completed }) : '';
+        if (result.failed.length || result.interrupted || result.indexPending || result.cleanupPending) {
+            const report = this.fileOperationReport(action, result, summary);
+            const type = result.completed || result.cleanupPending ? 'warning' : 'error';
+            task.finish(type, report.title, report);
+        } else if (result.missing) {
+            const missing = this.$t('dashboard.alreadyMissing', { count: result.missing });
+            task.finish('info', [summary, missing].filter(Boolean).join(' · '));
+        } else if (summary) {
+            task.finish('success', summary);
+        } else {
+            task.finish('warning', this.$t('dashboard.fileError.EMPTY'));
+        }
+        // 操作期间用户可能已选中其他文件。
+        items.forEach(item => { item.selected = false; });
+        await this.refreshFileList({ preserveSelection: true });
+    },
+    fileOperationReport(action, result, summary) {
+        const { failed, interrupted, missing, indexPending, cleanupPending } = result;
+        const notes = [];
+        if (summary) notes.push(summary);
+        if (interrupted) {
+            notes.push(interrupted.name === 'TimeoutError'
+                ? this.$t('dashboard.operationTimeout')
+                : requestErrorMessage(interrupted, this.$t('dashboard.operationInterrupted')));
+        }
+        if (indexPending) notes.push(this.$t('dashboard.indexWriteFailed'));
+        if (cleanupPending) notes.push(this.$t('dashboard.sourceCleanupFailed'));
+        if (missing) notes.push(this.$t('dashboard.alreadyMissing', { count: missing }));
+
+        let title = this.$t(`dashboard.${action}Result`);
+        if (interrupted || indexPending) {
+            title = this.$t(`dashboard.${action}Interrupted`);
+        } else if (failed.length) {
+            title = this.$t(`dashboard.${action}Partial`, { count: failed.length });
+        }
+        const retry = failed.filter(item => item.retryable).map(item => ({
+            name: item.fileId,
+            dist: item.newFileId?.slice(0, item.newFileId.lastIndexOf('/') + 1),
+            separate: item.code === 'BATCH_LIMIT',
+        }));
+        return {
+            title,
+            notes,
+            items: failed.map(item => ({ name: item.fileId, reason: this.fileOperationError(item.code || item.error) })),
+            viewLabel: this.$t('dashboard.viewReport'),
+            closeLabel: this.$t('common.close'),
+            retryLabel: retry.length ? this.$t('dashboard.retryFiles', { count: retry.length }) : '',
+            retry: () => {
+                if (this.pageController.signal.aborted || this.operationInProgress()) return false;
+                return this.performFileOperation(action, retry);
+            },
+        };
+    },
+    fileOperationError(code) {
+        const reasons = ['CONFLICT', 'SAME_PATH', 'MISSING', 'UNSUPPORTED', 'INVALID_FILE', 'EMPTY',
+            'STORAGE', 'FILE_CHANGED', 'VERIFY_MOVE', 'BATCH_LIMIT', 'TOO_MANY_PARTS'];
+        return this.$t('dashboard.fileError.' + (reasons.includes(code) ? code : 'FAILED'));
+    },
+    handleFolderCopy(folderName) {
+        return this.handleBatchCopy([{ name: folderName, isFolder: true }]);
+    },
+    async handleBatchCopy(items = this.selectedFiles) {
+        const { signal } = this.pageController;
+        const task = startTask(this.$message, this.$t('dashboard.preparingLinks'), signal);
+        const files = items.filter(item => !item.isFolder);
+        const folders = items.filter(item => item.isFolder);
+        try {
             for (const folder of folders) {
-                try {
-                    const response = await fetchWithAuth(
-                        `/api/manage/list?dir=${encodeURIComponent(folder.name)}&recursive=true&count=-1`,
-                        { method: 'GET' }
-                    );
-                    const data = await response.json();
-                    if (data.files && data.files.length > 0) {
-                        allFiles = allFiles.concat(data.files);
-                    }
-                } catch (error) {
-                    console.error(`获取文件夹 ${folder.name} 内容失败:`, error);
-                }
+                const response = await fetchWithAuth(
+                    `/api/manage/list?dir=${encodeURIComponent(folder.name)}&recursive=true&count=-1`,
+                    { method: 'GET', signal }
+                );
+                const data = await requireOk(response).json();
+                for (const file of data.files ?? []) files.push(file);
             }
-            
-            if (loading) loading.close();
-            
-            if (allFiles.length === 0) {
-                this.$message.warning(this.$t('dashboard.noLinksAvailable'));
+            if (signal.aborted) return;
+            const links = files.map(file => this.generateFileLink(file.name, file.metadata)).filter(Boolean);
+            if (!links.length) {
+                task.finish('warning', this.$t(files.length ? 'dashboard.noLinksAvailable' : 'dashboard.folderEmptyNoLinks'));
                 return;
             }
-            
-            // 生成所有链接
-            const links = allFiles.map(file => {
-                return this.generateFileLink(file.name, file.metadata);
-            }).filter(link => link);
-            
-            if (links.length === 0) {
-                this.$message.warning(this.$t('dashboard.noLinksAvailable'));
-                return;
-            }
-            
-            // 复制到剪贴板
-            const text = links.join('\n');
-            if (navigator.clipboard) {
-                await navigator.clipboard.writeText(text);
-                this.$message.success(this.$t('dashboard.batchCopySuccess', { count: links.length }));
-            } else {
-                this.copyToClipboardFallback(text);
-            }
+            await this.writeLinks(links.join('\n'));
+            if (!signal.aborted) task.finish('success', this.$t('dashboard.copiedFileLinks', { count: links.length }));
         } catch (error) {
-            if (loading) loading.close();
-            console.error('Batch copy failed:', error);
-            this.$message.error(this.$t('dashboard.batchCopyFailed'));
+            if (signal.aborted || error.code === 'AUTH_FAILED') {
+                task.close();
+                return;
+            }
+            task.finish('error', requestErrorMessage(error, this.$t('dashboard.batchCopyFailed')));
         }
     },
-    copyToClipboardFallback(text) {
-        const textarea = document.createElement('textarea');
-        document.body.appendChild(textarea);
-        textarea.style.position = 'fixed';
-        textarea.style.clip = 'rect(0 0 0 0)';
-        textarea.style.top = '10px';
-        textarea.value = text;
-        textarea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textarea);
-        this.$message.success(this.$t('dashboard.batchCopyLinksSuccess'));
-    },
-    handleCopy(index, key) {
+    writeLinks: copyText,
+    async handleCopy(index, key) {
         const text = this.generateFileLink(key, this.paginatedTableData[index]?.metadata);
         if (!text) {
             this.$message.warning(this.$t('dashboard.noLinksAvailable'));
             return;
         }
-        navigator.clipboard ? navigator.clipboard.writeText(text).then(() => this.$message.success(this.$t('dashboard.copyFileLinkSuccess'))) :
-        this.copyToClipboardFallback(text);
-    },
-    async loadMoreData() {
-        this.loading = true;
-
         try {
-            // 传递标签参数和筛选参数到后端
-            await fileManager.loadMoreFiles(
-                this.currentPath, 
-                this.searchKeywords,
-                this.searchIncludeTags,
-                this.searchExcludeTags,
-                60,
-                this.filters,
-                this.recursiveSearchResults
-            );
-            // 获取新的文件列表后
-            await this.fetchFileList({ preserveSelection: true });
-        } catch (error) {
-            this.$message.error(this.$t('dashboard.loadMoreFailed'));
-        } finally {
-            this.loading = false;
+            await this.writeLinks(text);
+            this.$message.success(this.$t('dashboard.copyFileLinkSuccess'));
+        } catch {
+            this.$message.error(this.$t('dashboard.copyFailed'));
         }
+    },
+    loadMoreData(count = 60) {
+        if (this.loading) return false;
+        return this.refreshFileList({ preserveSelection: true, appendCount: count });
     },
     updateStats(num, init = false) {
         if (init) {
@@ -1491,123 +1453,37 @@ methods: {
             this.handleBatchWhite();
         }
     },
-    handleMove(index, key) {
-        // 打开自定义移动对话框
-        this.moveFileKey = key;
-        this.moveFileIndex = index;
+    handleMove(item) {
+        if (this.operationInProgress()) return;
+        this.moveItems = [item];
         this.isBatchMove = false;
         this.moveTargetPath = '/';
         this.showMoveDialog = true;
     },
     handleBatchMove() {
-        // 打开自定义移动对话框（批量模式）
+        if (this.operationInProgress()) return;
+        this.moveItems = [...this.selectedFiles];
         this.isBatchMove = true;
         this.moveTargetPath = '/';
         this.showMoveDialog = true;
     },
-    // 确认移动操作
     confirmMove(targetPath) {
-        const value = targetPath;
-        // 使用共享验证器验证路径
-        const validation = validateFolderPath(value);
+        const validation = validateFolderPath(targetPath);
         if (!validation.valid) {
             this.$message.error(validation.error);
             return;
         }
-        // 去掉开头的 /，结尾若没有 /，则加上
-        const newPath = value.replace(/^\/+/, '') + (value.endsWith('/') ? '' : value === '' ? '' : '/');
-        // 判断目标文件夹是否是当前文件夹
-        if (newPath === this.currentPath) {
+        const dist = targetPath.replace(/^\/+|\/+$/g, '');
+        if (this.moveItems.some(item => item.isFolder && (dist === item.name || dist.startsWith(item.name + '/')))) {
+            this.$message.warning(this.$t('dashboard.moveIntoSelf'));
+            return;
+        }
+        if (this.moveItems.every(item => item.name.slice(0, item.name.lastIndexOf('/') + 1) === (dist ? dist + '/' : ''))) {
             this.$message.warning(this.$t('dashboard.moveTargetSameAsCurrent'));
             return;
         }
-        
-        // 关闭对话框
         this.showMoveDialog = false;
-        
-        if (this.isBatchMove) {
-            // 批量移动
-            this.executeBatchMove(newPath);
-        } else {
-            // 单个文件移动
-            this.executeSingleMove(newPath);
-        }
-    },
-    // 执行单个文件移动
-    executeSingleMove(newPath) {
-        const key = this.moveFileKey;
-        const isFolder = this.tableData.find(file => file.name === key)?.isFolder;
-        
-        fetchWithAuth(`/api/manage/move/${key}?folder=${isFolder}&dist=${encodeURIComponent(newPath)}`, { method: 'GET' })
-            .then(response => {
-                if (response.ok) {
-                    const fileIndex = this.tableData.findIndex(file => file.name === key);
-                    if (fileIndex !== -1) {
-                        // 更新本地文件管理器
-                        const newKey = newPath + key.split('/').pop();
-                        fileManager.moveFile(key, newKey, isFolder, this.currentPath);
-                        // 移除文件
-                        this.tableData.splice(fileIndex, 1);
-                        // 强制重新渲染内容
-                        this.$nextTick(() => {
-                            const tempData = [...this.tableData];
-                            this.tableData = [];
-                            this.$nextTick(() => {
-                                this.tableData = tempData;
-                            });
-                        });
-                    }
-                    this.updateStats(-1, false);
-                    this.$message.success(this.$t('dashboard.moveSuccess'));
-                } else {
-                    return Promise.reject('Request failed');
-                }
-            })
-            .then(() => {
-                this.refreshLocalFileList();
-            })
-            .catch(() => this.$message.error(this.$t('dashboard.moveFailed')));
-    },
-    // 执行批量移动
-    executeBatchMove(newPath) {
-        const promises = this.selectedFiles.map(file => {
-            const isFolder = file.isFolder;
-            return fetchWithAuth(`/api/manage/move/${file.name}?folder=${isFolder}&dist=${encodeURIComponent(newPath)}`, { method: 'GET' });
-        });
-
-        Promise.all(promises)
-            .then(results => {
-                let successNum = 0;
-                results.forEach((response, index) => {
-                    if (response.ok) {
-                        successNum++;
-                        const file = this.selectedFiles[index];
-                        file.selected = false;
-                        const fileIndex = this.tableData.findIndex(f => f.name === file.name);
-                        if (fileIndex !== -1) {
-                            // 更新本地文件管理器
-                            const newKey = newPath + file.name.split('/').pop();
-                            fileManager.moveFile(file.name, newKey, file.isFolder, this.currentPath);
-                            // 移除文件
-                            this.tableData.splice(fileIndex, 1);
-                        }
-                    }
-                });
-                // 强制重新渲染内容
-                this.$nextTick(() => {
-                    const tempData = [...this.tableData];
-                    this.tableData = [];
-                    this.$nextTick(() => {
-                        this.tableData = tempData;
-                    });
-                });
-                this.updateStats(-successNum, false);
-                this.$message.success(this.$t('dashboard.moveSuccess'));
-            })
-            .then(() => {
-                this.refreshLocalFileList();
-            })
-            .catch(() => this.$message.error(this.$t('dashboard.moveFailed')));
+        return this.performFileOperation('move', this.moveItems, dist);
     },
     handleBatchBlock(){
         this.$confirm(this.$t('dashboard.batchBlockConfirm'), this.$t('dashboard.deleteConfirmTitle'), {
@@ -1618,7 +1494,7 @@ methods: {
             // 跳过文件夹
             const promises = this.selectedFiles.map(file => {
                 if (file.isFolder) {
-                    return Promise.resolve({ ok: false });
+                    return null;
                 }
                 return fetchWithAuth(`/api/manage/block/${file.name}`, { method: 'GET' });
             });
@@ -1626,16 +1502,17 @@ methods: {
             Promise.all(promises)
                 .then(results => {
                     results.forEach((response, index) => {
-                        if (response.ok) {
+                        if (response?.ok) {
                             const fileIndex = this.tableData.findIndex(file => file.name === this.selectedFiles[index].name);
                             if (fileIndex !== -1) {
                                 this.tableData[fileIndex].metadata.ListType = 'Block';
                             }
                         }
                     });
+                    results.filter(Boolean).forEach(response => requireOk(response));
                     this.$message.success(this.$t('dashboard.batchBlockSuccess'));
                 })
-                .catch(() => this.$message.error(this.$t('dashboard.batchBlockFailed')));
+                .catch(error => showRequestError(this.$message, error, this.$t('dashboard.batchBlockFailed')));
         }).catch(() => console.log('Batch block cancelled'));
     },
     handleBatchWhite(){
@@ -1647,7 +1524,7 @@ methods: {
             // 跳过文件夹
             const promises = this.selectedFiles.map(file => {
                 if (file.isFolder) {
-                    return Promise.resolve({ ok: false });
+                    return null;
                 }
                 return fetchWithAuth(`/api/manage/white/${file.name}`, { method: 'GET' });
             });
@@ -1655,56 +1532,58 @@ methods: {
             Promise.all(promises)
                 .then(results => {
                     results.forEach((response, index) => {
-                        if (response.ok) {
+                        if (response?.ok) {
                             const fileIndex = this.tableData.findIndex(file => file.name === this.selectedFiles[index].name);
                             if (fileIndex !== -1) {
                                 this.tableData[fileIndex].metadata.ListType = 'White';
                             }
                         }
                     });
+                    results.filter(Boolean).forEach(response => requireOk(response));
                     this.$message.success(this.$t('dashboard.batchWhiteSuccess'));
                 })
-                .catch(() => this.$message.error(this.$t('dashboard.batchWhiteFailed')));
+                .catch(error => showRequestError(this.$message, error, this.$t('dashboard.batchWhiteFailed')));
         }).catch(() => console.log('Batch white cancelled'));
     },
-    handleBatchDownload() {
-        // 将选中文件打包成 zip 文件下载
+    async handleBatchDownload() {
+        const files = this.selectedFiles.filter(file => !file.isFolder);
+        if (!files.length) {
+            this.$message.warning(this.$t('dashboard.downloadFilesOnly'));
+            return;
+        }
+        const { signal } = this.pageController;
+        const task = startTask(this.$message, this.$t('dashboard.downloadingFiles'), signal);
         const zip = new JSZip();
         const folder = zip.folder('files');
-        // 构造Promise数组，等待所有文件下载完成后再打包
-        const fileNameCount = {}; // 用于跟踪文件名出现的次数
-
-        const downloadPromises = this.selectedFiles.map(async file => {
-            // 跳过文件夹
-            if (file.isFolder) {
-                return;
-            }
-            const response = await fetch(this.getFileLink(file.name));
-            const blob = await response.blob();
-            // 检查文件名是否已经存在
-            let fileName = file.metadata?.FileName || file.name;
-            if (fileNameCount[fileName]) {
-                // 如果已经存在，则在文件名后加上编号
-                const extension = fileName.substring(fileName.lastIndexOf('.'));
-                const baseName = fileName.substring(0, fileName.lastIndexOf('.'));
-                fileName = `${baseName}(${fileNameCount[fileName]})${extension}`;
-                fileNameCount[file.name]++;
-            } else {
-                // 如果不存在，则初始化为1
-                fileNameCount[fileName] = 1;
-            }
-            // 将文件添加到 zip 文件夹中
-            folder.file(fileName, blob);
-        });
-
-        Promise.all(downloadPromises)
-            .then(() => zip.generateAsync({ type: 'blob' }))
-            .then(blob => {
-                const link = document.createElement('a');
-                link.href = URL.createObjectURL(blob);
-                link.download = 'files.zip';
-                link.click();
-            });
+        let completed = 0;
+        try {
+            await Promise.all(files.map(async file => {
+                const response = await fetch(this.getFileLink(file.name), { signal });
+                if (!response.ok || response.headers.get('cf-mitigated') === 'challenge') requireOk(response);
+                const blob = await response.blob();
+                const original = file.metadata?.FileName || file.name;
+                const dot = original.lastIndexOf('.');
+                const base = dot > 0 ? original.slice(0, dot) : original;
+                const extension = dot > 0 ? original.slice(dot) : '';
+                let name = original;
+                let suffix = 1;
+                while (folder.file(name)) name = `${base}(${suffix++})${extension}`;
+                folder.file(name, blob);
+                task.progress(++completed, files.length);
+            }));
+            if (signal.aborted) return;
+            task.progress(0, null, this.$t('dashboard.packingFiles'));
+            const blob = await zip.generateAsync({ type: 'blob' });
+            if (signal.aborted) return;
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = 'files.zip';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+            task.finish('success', this.$t('dashboard.downloadStarted'));
+        } catch (error) {
+            if (!signal.aborted) task.finish('error', requestErrorMessage(error, this.$t('dashboard.downloadFailed')));
+        }
     },
     isVideo: isVideoFile,
     isAudio: isAudioFile,
@@ -1733,31 +1612,57 @@ methods: {
             this.realTotalPages
         );
     },
-    isSwipeIgnoredTarget(target) {
-        return Boolean(target?.closest?.('button, a, input, textarea, select, .el-checkbox, .action-btn, .list-action-btn'));
+    handleFileTouchStart(event) {
+        this.resetFileTouch();
+        if (event.touches.length !== 1 || this.isDragging || this.loading || this.showMobileActionModal || this.showMobileDirectoryDrawer) return;
+        if (event.target.closest('button, a, input, textarea, select, .el-checkbox')) return;
+
+        const touch = event.touches[0];
+        const gesture = { x: touch.clientX, y: touch.clientY, startTime: Date.now(), longPressed: false };
+        this.fileTouch = gesture;
+
+        // 空白区域也可以滑动翻页，只有文件和文件夹响应长按。
+        const row = event.target.closest('[data-item-index]');
+        if (!row) return;
+        const index = Number(row.dataset.itemIndex);
+        const item = this.paginatedTableData[index];
+        gesture.timer = setTimeout(() => {
+            gesture.longPressed = true;
+            this.mobileActionFile = item;
+            this.mobileActionIndex = index;
+            this.mobileActionIsFolder = this.isFolder(item);
+            this.showMobileActionModal = true;
+        }, 500);
     },
-    handlePageSwipeStart(event) {
-        if (!this.isMobileViewport() || this.isDragging || this.loading || this.showMobileActionModal || this.showMobileDirectoryDrawer || this.isSwipeIgnoredTarget(event.target)) {
-            this.resetPageSwipe();
+    handleFileContextMenu(event) {
+        if (!event.target.closest('[data-item-index]')) return;
+        if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents || (!event.pointerType && this.fileTouch)) {
+            event.preventDefault();
+        }
+    },
+    handleFileTouchMove(event) {
+        const gesture = this.fileTouch;
+        if (!gesture?.timer) return;
+        const touch = event.touches[0];
+        if (Math.hypot(touch.clientX - gesture.x, touch.clientY - gesture.y) > 10) {
+            clearTimeout(gesture.timer);
+            gesture.timer = null;
+        }
+    },
+    async handleFileTouchEnd(event) {
+        const gesture = this.fileTouch;
+        if (!gesture) return;
+        this.resetFileTouch();
+        // 长按松手后不再触发缩略图点击或滑动翻页。
+        if (gesture.longPressed) {
+            event.preventDefault();
             return;
         }
-        const touch = event.touches?.[0];
-        if (!touch) return;
-        this.pageSwipeStartX = touch.clientX;
-        this.pageSwipeStartY = touch.clientY;
-        this.pageSwipeStartTime = Date.now();
-    },
-    async handlePageSwipeEnd(event) {
-        if (this.pageSwipeStartX === null || this.pageSwipeStartY === null) return;
-        const touch = event.changedTouches?.[0];
-        if (!touch) {
-            this.resetPageSwipe();
-            return;
-        }
-        const deltaX = touch.clientX - this.pageSwipeStartX;
-        const deltaY = touch.clientY - this.pageSwipeStartY;
-        const elapsed = Date.now() - this.pageSwipeStartTime;
-        this.resetPageSwipe();
+        if (!this.isMobileViewport()) return;
+        const touch = event.changedTouches[0];
+        const deltaX = touch.clientX - gesture.x;
+        const deltaY = touch.clientY - gesture.y;
+        const elapsed = Date.now() - gesture.startTime;
 
         if (elapsed > 700 || Math.abs(deltaX) < 64 || Math.abs(deltaX) < Math.abs(deltaY) * 1.35) {
             return;
@@ -1766,10 +1671,9 @@ methods: {
         const targetPage = deltaX < 0 ? this.currentPage + 1 : this.currentPage - 1;
         await this.goToSwipePage(targetPage);
     },
-    resetPageSwipe() {
-        this.pageSwipeStartX = null;
-        this.pageSwipeStartY = null;
-        this.pageSwipeStartTime = 0;
+    resetFileTouch() {
+        clearTimeout(this.fileTouch?.timer);
+        this.fileTouch = null;
     },
     async goToSwipePage(page) {
         if (page < 1 || page > this.realTotalPages || page === this.currentPage) return;
@@ -1801,37 +1705,9 @@ methods: {
     },
     // 加载数据直到指定页
     async loadMoreDataUntilPage(targetPage) {
-        this.loading = true;
-        try {
-            // 计算目标页需要的文件数量（不包含文件夹）
-            // 目标页最后一个项目的索引 = targetPage * pageSize
-            // 需要的文件数 = 目标索引 - 已有文件夹数量
-            const targetIndex = targetPage * this.pageSize;
-            const currentFolderCount = this.filteredTableData.filter(item => item.isFolder).length;
-            const currentFileCount = this.filteredTableData.filter(item => !item.isFolder).length;
-            
-            // 需要加载的文件数量 = 目标位置需要的文件数 - 当前已加载的文件数
-            const neededFileCount = Math.max(0, targetIndex - currentFolderCount - currentFileCount);
-            
-            if (neededFileCount > 0) {
-                await fileManager.loadMoreFiles(
-                    this.currentPath,
-                    this.searchKeywords,
-                    this.searchIncludeTags,
-                    this.searchExcludeTags,
-                    neededFileCount,
-                    this.filters,
-                    this.recursiveSearchResults
-                );
-                await this.fetchFileList({ preserveSelection: true });
-            }
-
-            this.currentPage = Math.min(targetPage, this.totalPages);
-        } catch (error) {
-            this.$message.error(this.$t('dashboard.loadDataFailed'));
-        } finally {
-            this.loading = false;
-        }
+        const needed = targetPage * this.pageSize - this.filteredTableData.length;
+        if (needed > 0 && !await this.loadMoreData(needed)) return;
+        this.currentPage = Math.min(targetPage, this.totalPages);
     },
     // 判断是否为文件夹
     isFolder(item) {
@@ -1946,7 +1822,7 @@ methods: {
         // 确保路径末尾有 '/'
         this.currentPath = folderPath + (folderPath.endsWith('/') ? '' : '/');
         // 刷新文件列表，到指定currentPath下
-        this.refreshFileList();
+        this.refreshFileList({ fast: true });
     },
     
     // 导航到指定文件夹
@@ -1955,101 +1831,111 @@ methods: {
         // 确保空路径时不添加 '/'
         this.currentPath = path ? (path + (path.endsWith('/') ? '' : '/')) : '';
         // 刷新文件列表，到指定currentPath下
-        this.refreshFileList();
+        this.refreshFileList({ fast: true });
     },
     
-    // 获取文件列表
-    async fetchFileList({ preserveSelection = false } = {}) {
-        this.loading = true;
-        try {
-            // 从本地存储获取数据
-            const data = fileManager.getLocalFileList();
-
-            // 追加分页数据时保留当前选择，用类型和路径区分文件与文件夹。
-            const selectedKeys = new Set(preserveSelection
-                ? this.tableData.filter(item => item.selected)
-                    .map(item => `${item.isFolder ? 'folder' : 'file'}:${item.name}`)
-                : []);
-            
-            // 解析返回的数据
-            const folders = new Set(this.recursiveSearchResults ? [] : data.directories || []);
-            const files = data.files || [];
-
-            // 处理文件夹数据
-            const folderItems = Array.from(folders).map(folder => ({
-                name: folder,
-                isFolder: true,
-                selected: selectedKeys.has(`folder:${folder}`),
-                metadata: { FileName: folder.split('/').pop() }
-            }));
-
-            // 处理文件数据
-            const fileItems = files.map(file => ({
-                name: file.name,
-                isFolder: false,
-                selected: selectedKeys.has(`file:${file.name}`),
-                metadata: file.metadata
-            }));
-
-            // 更新表格数据
-            this.tableData = [...folderItems, ...fileItems];
-
-            // 更新统计信息
-            this.updateStats(data.totalCount, true);
-            
-            // 更新直接文件和文件夹数量
-            this.directFileCount = data.directFileCount || 0;
-            this.directFolderCount = data.directFolderCount || 0;
-
-        } catch (error) {
-            console.error('Error fetching file list:', error);
-            this.$message.error(this.$t('dashboard.fetchFileListFailed'));
-        } finally {
-            this.loading = false;
-        }
+    fileListQuery() {
+        return {
+            dir: this.currentPath,
+            search: this.searchKeywords,
+            includeTags: this.searchIncludeTags,
+            excludeTags: this.searchExcludeTags,
+            filters: this.filters,
+            recursive: this.recursiveSearchResults,
+        };
     },
-    // 刷新文件列表
-    async refreshFileList() {
-        this.refreshLoading = true;
-        this.loading = true;
-        try {
-            // 传递标签参数和筛选参数到后端
-            const success = await fileManager.refreshFileList(
-                this.currentPath, 
-                this.searchKeywords,
-                this.searchIncludeTags,
-                this.searchExcludeTags,
-                this.filters,
-                this.recursiveSearchResults
-            );
-            if (success) {
-                await this.fetchFileList();
-            } else {
-                throw new Error('Refresh failed');
+    // 复用选中项，避免同步或翻页时改变跨页选择的顺序。文件和同名目录分别匹配。
+    fetchFileList({ preserveSelection = false } = {}) {
+        const data = fileManager.getLocalFileList();
+        const selected = new Map();
+        if (preserveSelection) {
+            for (const item of this.tableData) {
+                if (item.selected) selected.set(`${item.isFolder}:${item.name}`, item);
             }
-        } catch (error) {
-            // 认证失败由 fetchWithAuth 统一处理跳转，不重复提示
-            if (!error.message?.includes('Unauthorized') && this.$store.state.adminLoggedIn) {
-                console.error('Error refreshing file list:', error);
+        }
+        const row = (name, isFolder, metadata) => {
+            const item = selected.get(`${isFolder}:${name}`);
+            if (!item) return { name, isFolder, metadata, selected: false };
+            item.metadata = metadata;
+            return item;
+        };
+        const folders = this.recursiveSearchResults ? [] : Array.from(new Set(data.directories));
+        this.tableData = [
+            ...folders.map(name => row(name, true, { FileName: name.split('/').pop() })),
+            ...data.files.map(file => row(file.name, false, file.metadata)),
+        ];
+        this.updateStats(data.totalCount, true);
+        this.directFileCount = data.directFileCount || 0;
+        this.directFolderCount = data.directFolderCount || 0;
+        this.currentPage = Math.min(this.currentPage, this.totalPages);
+    },
+    // 同步期间继续展示快照。长时间仍有积压时，最后一次直接查询文件记录。
+    syncFileList(query) {
+        const controller = new AbortController();
+        const { signal } = controller;
+        this.syncController = controller;
+        startTask(this.$message, this.$t('dashboard.indexSyncing'), signal);
+        const delays = [4000, 6000, 10000, 15000, 15000];
+        let timer;
+        const check = async () => {
+            timer = setTimeout(() => {
+                controller.abort();
                 this.$message.error(this.$t('dashboard.refreshFailed'));
+            }, 60_000);
+            try {
+                const page = await fileManager.requestPage({ ...query, signal, fast: delays.length ? 'sync' : false });
+                if (signal.aborted) return;
+                clearTimeout(timer);
+                if (!page) {
+                    timer = setTimeout(check, delays.shift());
+                    return;
+                }
+                fileManager.updateFileListCache(page);
+                this.fetchFileList({ preserveSelection: true });
+            } catch (error) {
+                if (!signal.aborted) showRequestError(this.$message, error, this.$t('dashboard.refreshFailed'));
             }
-        } finally {
-            this.refreshLoading = false;
-            this.loading = false;
-        }
+            controller.abort();
+        };
+        signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            this.syncController = null;
+        }, { once: true });
+        timer = setTimeout(check, delays.shift());
     },
-    // 刷新本地文件列表
-    async refreshLocalFileList() {
-        this.refreshLoading = true;
+    // 用户主动刷新和文件操作后的刷新始终读取最新记录。
+    async refreshFileList({ preserveSelection = false, fast = false, appendCount } = {}) {
+        this.syncController?.abort();
+        this.refreshController?.abort();
+        const controller = new AbortController();
+        this.refreshController = controller;
+        const timer = setTimeout(() => controller.abort(), 60_000);
+        const query = this.fileListQuery();
+        const errorMessage = this.$t(appendCount ? 'dashboard.loadMoreFailed' : 'dashboard.refreshFailed');
+        this.refreshLoading = !appendCount;
         this.loading = true;
         try {
-            await this.fetchFileList();
+            const success = appendCount
+                ? await fileManager.loadMoreFiles({ ...query, signal: controller.signal, count: appendCount })
+                : await fileManager.refreshFileList({ ...query, signal: controller.signal, fast });
+            if (this.refreshController !== controller) return false;
+            if (!success) {
+                this.$message.error(errorMessage);
+                return false;
+            }
+            this.fetchFileList({ preserveSelection });
+            if (fileManager.getMutableFileList().indexSyncing) this.syncFileList(query);
+            return true;
         } catch (error) {
-            console.error('Error refreshing local file list:', error);
-            this.$message.error(this.$t('dashboard.refreshFailed'));
+            if (this.refreshController === controller) showRequestError(this.$message, error, errorMessage);
+            return false;
         } finally {
-            this.refreshLoading = false;
-            this.loading = false;
+            clearTimeout(timer);
+            if (this.refreshController === controller) {
+                this.refreshController = null;
+                this.refreshLoading = false;
+                this.loading = false;
+            }
         }
     },
     // Tag management methods
@@ -2086,12 +1972,19 @@ methods: {
         const merge = (metadata) => {
             const merged = { ...metadata, ...updatedMetadata };
             if (!('ExpiresAt' in updatedMetadata)) delete merged.ExpiresAt;
+            if (!('Description' in updatedMetadata)) delete merged.Description;
             return merged;
         };
         // 更新 tableData 中对应文件的 metadata
         const fileIndex = this.tableData.findIndex(f => f.name === fileId);
         if (fileIndex !== -1) {
             this.tableData[fileIndex].metadata = merge(this.tableData[fileIndex].metadata);
+        }
+        const cached = fileManager.getLocalFileList();
+        const entry = cached.files?.find(file => file.name === fileId);
+        if (entry) {
+            entry.metadata = merge(entry.metadata);
+            fileManager.updateFileListCache(cached);
         }
         // 如果 detailFile 正在显示该文件，同步更新 detailFile
         if (this.detailFile && this.detailFile.name === fileId) {
@@ -2118,55 +2011,9 @@ methods: {
     },
     // 生成单个文件链接
     generateFileLink(key, metadata) {
-        return getManagementCopyLink({ name: key, metadata }, this.rootUrl, this.defaultUrlFormat, this.defaultUrlContents);
-    },
-    // 复制文件夹中所有文件的链接
-    async handleFolderCopy(folderName) {
-        // 显示加载状态
-        const loading = this.$loading({
-            lock: true,
-            text: this.$t('dashboard.fetchingFileList')
-        });
-        
-        try {
-            // 调用 list API 递归获取文件夹内所有文件
-            const response = await fetchWithAuth(
-                `/api/manage/list?dir=${encodeURIComponent(folderName)}&recursive=true&count=-1`,
-                { method: 'GET' }
-            );
-            
-            const data = await response.json();
-            loading.close();
-            
-            if (!data.files || data.files.length === 0) {
-                this.$message.warning(this.$t('dashboard.folderEmptyNoLinks'));
-                return;
-            }
-            
-            // 根据当前链接格式生成所有文件链接
-            const links = data.files.map(file => {
-                return this.generateFileLink(file.name, file.metadata);
-            }).filter(link => link);
-            
-            if (links.length === 0) {
-                this.$message.warning(this.$t('dashboard.noLinksAvailable'));
-                return;
-            }
-            
-            // 复制到剪贴板
-            const text = links.join('\n');
-            if (navigator.clipboard) {
-                await navigator.clipboard.writeText(text);
-                this.$message.success(this.$t('dashboard.copiedFileLinks', { count: links.length }));
-            } else {
-                this.copyToClipboardFallback(text);
-                this.$message.success(this.$t('dashboard.copiedFileLinks', { count: links.length }));
-            }
-        } catch (error) {
-            loading.close();
-            console.error('Copy folder links failed:', error);
-            this.$message.error(this.$t('dashboard.copyFolderLinksFailed'));
-        }
+        return getManagementCopyLink(
+            { name: key, metadata }, this.rootUrl, this.defaultUrlFormat, this.defaultUrlContents, this.defaultUrlDescription
+        );
     },
 },
 mounted() {
@@ -2179,20 +2026,10 @@ mounted() {
     // 路由守卫已通过 /api/auth/sessionCheck 验证认证状态
     this.showLogoutButton = this.$store.state.adminLoggedIn;
     // 首次加载时刷新文件列表
-    this.refreshFileList()
-        .then(() => {
-            // 获取所有渠道名称
-            return this.extractChannelNames();
-        })
-        .catch((err) => {
-            if (err.message !== 'Unauthorized') {
-                this.$message.error(this.$t('dashboard.syncDataError'));
-            }
-        })
-        .finally(() => {
-            this.loading = false;
-        });
-    
+    this.refreshFileList({ fast: true }).then(success => {
+        if (success) this.extractChannelNames();
+    });
+
     // 读取自定义链接设置项
     this.customUrlPrefix = this.adminUrlSettings.customUrlPrefix;
     this.useCustomUrl = this.adminUrlSettings.useCustomUrl;
@@ -2204,7 +2041,16 @@ mounted() {
     }
 },
 beforeUnmount() {
+    this.pageController.abort();
+    this.syncController?.abort();
+    this.refreshController?.abort();
+    this.refreshController = null;
+    if (this.operationController) {
+        this.operationController.abort();
+        this.$message.warning(this.$t('dashboard.operationInterrupted'));
+    }
     this.cancelSearchIconPress();
+    this.resetFileTouch();
     window.removeEventListener('resize', this.updateResponsivePageSize);
 }
 
@@ -2266,9 +2112,12 @@ beforeUnmount() {
     height: auto;
     min-height: 32px;
 }
+.dashboard-layout {
+    min-height: var(--page-height);
+}
+
 .container {
     background: var(--admin-container-bg-color);
-    min-height: 100vh;
     font-family: 'Arial', sans-serif;
     color: var(--admin-container-color);
     margin: 0;
@@ -2310,69 +2159,13 @@ beforeUnmount() {
 }
 
 .breadcrumb-view-toggle {
-    position: relative;
-    height: 32px;
-    box-sizing: border-box;
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 2px;
-    border: 1px solid var(--glass-border);
-    border-radius: 10px;
-    background: var(--glass-bg);
-    box-shadow: none;
-    overflow: hidden;
-    transition: background-color 0.2s ease, border-color 0.2s ease;
+    flex: 0 0 64px;
+    --segment-padding: 0;
 }
 
-.breadcrumb-view-toggle:hover {
-    border-color: var(--glass-border-hover);
-}
-
-.breadcrumb-view-toggle::before {
-    content: "";
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 28px;
-    height: 26px;
-    border-radius: 5px;
-    background: color-mix(in srgb, var(--primary-color) 12%, transparent);
-    transform: translateX(0);
-    transition: transform var(--highlight-transition);
-    pointer-events: none;
-}
-
-.breadcrumb-view-toggle.is-list::before {
-    transform: translateX(30px);
-}
-
-.breadcrumb-view-button {
-    position: relative;
-    z-index: 1;
-    width: 28px;
-    height: 26px;
-    display: inline-flex;
-    align-items: center;
+.breadcrumb-view-toggle span {
+    display: flex;
     justify-content: center;
-    padding: 0;
-    border: none;
-    border-radius: 5px;
-    color: var(--el-text-color-secondary);
-    background: transparent;
-    cursor: pointer;
-    transition: color var(--highlight-transition);
-}
-
-.breadcrumb-view-button:hover {
-    color: var(--primary-color-accent);
-}
-
-.breadcrumb-view-button.is-active {
-    color: var(--primary-color-accent);
-    background: transparent;
-    box-shadow: none;
 }
 
 .breadcrumb-view-icon {
@@ -2440,22 +2233,8 @@ beforeUnmount() {
         margin-bottom: 2px;
     }
     .breadcrumb-view-toggle {
-        height: 28px;
-        padding: 2px;
-        border-radius: 8px;
-    }
-    .breadcrumb-view-toggle::before {
-        width: 24px;
-        height: 22px;
-        border-radius: 6px;
-    }
-    .breadcrumb-view-toggle.is-list::before {
-        transform: translateX(26px);
-    }
-    .breadcrumb-view-button {
-        width: 24px;
-        height: 22px;
-        border-radius: 6px;
+        flex-basis: 56px;
+        --segment-height: 28px;
     }
     .breadcrumb-view-icon {
         width: 12px;
@@ -2526,37 +2305,6 @@ beforeUnmount() {
     }
 }
 
-/* 搜索卡片样式 */
-.search-icon-trigger {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-    touch-action: manipulation;
-    user-select: none;
-    -webkit-touch-callout: none;
-    outline: none;
-    visibility: hidden;
-    pointer-events: none;
-}
-
-.search-icon-trigger:focus-visible {
-    outline: 2px solid var(--primary-color-accent);
-    outline-offset: 3px;
-    border-radius: 3px;
-}
-
-.search-card:focus-within .search-icon-trigger,
-.search-card.is-settings-open .search-icon-trigger {
-    visibility: visible;
-    pointer-events: auto;
-}
-
 .search-result-menu {
     min-width: 200px;
 }
@@ -2587,113 +2335,11 @@ beforeUnmount() {
     color: var(--primary-color-accent);
 }
 
-.search-card {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-}
-.search-card :deep(.el-input) {
-    background: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-}
-.search-card :deep(.el-input__wrapper) {
-    min-width: 0;
-    padding: 0 14px;
-    border-radius: 20px;
-    background: var(--glass-bg);
-    backdrop-filter: blur(20px) saturate(1.4);
-    -webkit-backdrop-filter: blur(20px) saturate(1.4);
-    border: 1px solid var(--glass-border);
-    box-shadow: var(--glass-shadow);
-}
-
-.search-card :deep(.el-input__inner) {
-    width: 280px;
-    height: 40px;
-    font-size: 1.2em;
-    min-width: 0;
-    border: none;
-    transition: width 0.25s ease;
-    background: none;
-}
-
-.search-card :deep(.el-input__inner::placeholder) {
-    color: var(--el-text-color-placeholder);
-    font-style: italic;
-    font-weight: 400;
-    font-size: 14px;
-    opacity: 0.6;
-    letter-spacing: 0.5px;
-    transition: all 0.3s ease;
-}
-
-.search-card :deep(.el-input__inner:focus::placeholder) {
-    opacity: 0.4;
-    transform: translateX(5px);
-}
-@media (max-width: 768px) {
-    .search-card :deep(.el-input__wrapper) {
-        padding: 0 12px;
-    }
-
-    .search-card {
-        flex: 1;
-    }
-
-    .search-card :deep(.el-input__inner) {
-        width: 100%;
-        height: 32px;
-        font-size: 1em;
-    }
-}
-.search-card:focus-within :deep(.el-input__inner),
-.search-card.is-settings-open :deep(.el-input__inner) {
-    width: 350px;
-}
-@media (max-width: 768px) {
-    .search-card:focus-within :deep(.el-input__inner),
-    .search-card.is-settings-open :deep(.el-input__inner) {
-        width: 100%;
-    }
-}
-@media (prefers-reduced-motion: reduce) {
-    .search-card :deep(.el-input__inner),
-    .search-card :deep(.el-input__inner::placeholder) {
-        transition: none;
-    }
-}
-.search-icon {
-    cursor: pointer;
-    color: var(--admin-container-color);
-    transition: all 0.3s ease;
-    font-size: 1.3em;
-    opacity: 0;
-    transform: scale(0.8);
-    pointer-events: none;
-}
-.search-card:focus-within .search-icon,
-.search-card.is-settings-open .search-icon {
-    opacity: 1;
-    transform: scale(1);
-    pointer-events: auto;
-}
-.search-icon-trigger:hover .search-icon {
-    color: var(--primary-color-accent);
-    transform: scale(1.2);
-}
-.search-card :deep(.el-input__suffix) {
-    display: flex;
-    align-items: center;
-    right: 10px;
-}
-
 /* 主容器样式 */
 .main-container {
     display: flex;
     flex-direction: column;
     padding: 20px 60px;
-    min-height: calc(100vh - 80px);
 }
 
 .main-container.has-batch-toolbar {
@@ -2703,10 +2349,10 @@ beforeUnmount() {
 @media (max-width: 768px) {
     .main-container {
         margin-top: 0;
-        padding: 8px 10px 16px;
+        padding: 8px max(10px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
     }
     .main-container.has-batch-toolbar {
-        padding-bottom: 86px;
+        padding-bottom: calc(86px + env(safe-area-inset-bottom));
     }
 }
 
@@ -2718,7 +2364,7 @@ beforeUnmount() {
     padding: 10px;
     padding-bottom: 0px;
     flex-grow: 1;
-    min-height: 80vh;
+    min-height: calc(var(--page-height) * 0.8);
 }
 
 .content.is-drag-selecting,

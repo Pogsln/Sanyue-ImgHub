@@ -18,6 +18,8 @@
 </template>
 
 <script>
+import fetchWithAuth from '@/utils/fetchWithAuth';
+import { requireOk, showRequestError } from '@/utils/requestError';
 import DashboardTabs from '@/components/DashboardTabs.vue';
 import AdminHeaderActions from './AdminHeaderActions.vue';
 import { OverlayScrollbars } from 'overlayscrollbars';
@@ -63,17 +65,19 @@ export default {
             const header = this.$refs.headerContent;
             this.reservedSpace = `${header.offsetTop + header.offsetHeight + 12}px`;
         },
-        handleLogout() {
-            const url = process.env.NODE_ENV === 'production' ? '/api/auth/logout' : '/api/api/auth/logout';
-            fetch(url, {
-                method: 'POST',
-                credentials: 'include',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ authType: 'admin' })
-            }).finally(() => {
+        async handleLogout() {
+            try {
+                const response = await fetchWithAuth('/api/auth/logout', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ authType: 'admin' })
+                });
+                requireOk(response);
                 this.$store.commit('setAdminLoggedIn', false);
                 this.$router.push('/adminLogin');
-            });
+            } catch (error) {
+                showRequestError(this.$message, error, this.$t('login.logoutFailed'));
+            }
         }
     },
     mounted() {
@@ -143,9 +147,19 @@ export default {
         height: var(--admin-header-reserved-space, 114px);
     }
 
+    /* 顶栏收窄时保持两行，避免工具按钮换行后反复改变占位高度。 */
+    .has-search .admin-header-content {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .has-search .admin-header-content > :deep(.tabs) {
+        justify-self: start;
+    }
+
     .admin-header-search {
         order: 3;
-        flex: 1 0 100%;
+        grid-column: 1 / -1;
     }
 
     .admin-header-tools {
@@ -167,9 +181,9 @@ export default {
     min-height: 45px;
     padding: 10px calc(12px + (clamp(12px, 1.5vw, 24px) - 12px) * var(--admin-header-scroll-progress, 0));
     position: fixed;
-    top: 8px;
+    top: calc(8px + env(safe-area-inset-top));
     left: 50%;
-    width: calc(100% - var(--admin-header-gutter) * 2);
+    width: calc(100% - max(var(--admin-header-gutter), env(safe-area-inset-left), env(safe-area-inset-right)) * 2);
     z-index: 2001;
     border: 1px solid transparent;
     border-radius: 16px;
@@ -201,7 +215,7 @@ export default {
         --admin-header-action-font-size: 17px;
         --admin-header-action-gap: 4px;
         flex-wrap: wrap;
-        top: 6px;
+        top: calc(6px + env(safe-area-inset-top));
         padding: 6px 8px;
         gap: 4px 6px;
         border-radius: 14px;

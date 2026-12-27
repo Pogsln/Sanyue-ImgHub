@@ -1,5 +1,5 @@
 <template>
-  <div class="not-found-container">
+  <div class="not-found-container viewport-page">
     <!-- 动态背景图片 -->
     <div class="background-wrapper" v-html="backgroundImagesTemplate"></div>
     
@@ -24,7 +24,7 @@
           <span class="four">4</span>
         </div>
         <div class="error-image">
-          <img :src="errorImage" alt="404" class="floating-image" />
+          <img :src="errorImage" alt="404" class="floating-image" @error="retryAssetImage" />
         </div>
       </div>
       
@@ -92,6 +92,7 @@
 <script>
 import { mapGetters } from 'vuex'
 import backgroundManager from '@/mixins/backgroundManager'
+import { resolveAssetUrl, retryAssetImage } from '@/utils/assetCdn'
 
 export default {
   name: 'NotFound',
@@ -100,7 +101,7 @@ export default {
     ...mapGetters(['useDarkMode', 'userConfig']),
     errorImage() {
       // 使用项目中已有的404图片
-      return require('@/assets/404.png')
+      return resolveAssetUrl(require('@/assets/404.png'))
     }
   },
   mounted() {
@@ -112,6 +113,7 @@ export default {
     this.clearBackgroundInterval()
   },
   methods: {
+    retryAssetImage,
     goHome() {
       this.$router.push('/')
     },
@@ -134,7 +136,6 @@ export default {
 
 <style scoped>
 .not-found-container {
-  min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -439,8 +440,8 @@ export default {
   }
   
   .back-button-wrapper {
-    top: -20px;
-    right: -20px;
+    top: -12px;
+    right: -12px;
   }
   
   .error-number {

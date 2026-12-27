@@ -1,10 +1,5 @@
 <template>
-    <el-card 
-        class="img-card"
-        @touchstart="$emit('touchstart', $event)"
-        @touchend="$emit('touchend', $event)"
-        @touchmove="$emit('touchmove', $event)"
-    >
+    <el-card class="img-card">
         <el-checkbox v-model="localSelected" @change="$emit('update:selected', localSelected)"></el-checkbox>
         <div class="file-short-info">
             <div v-if="item.metadata?.ListType === 'White'" class="success-tag">{{ channelTag }}</div>
@@ -54,9 +49,9 @@
         <!-- 图片预览 -->
         <el-image 
             v-else-if="isImage"
-            :preview-teleported="true" 
-            :src="fileLink" 
-            :preview-src-list="previewSrcList" 
+            :src="fileLink"
+            :alt="item.metadata?.Description || displayName"
+            @click="$emit('preview')"
             fit="cover" 
             lazy 
             decoding="async"
@@ -132,10 +127,9 @@ export default {
         item: { type: Object, required: true },
         selected: { type: Boolean, default: false },
         fileLink: { type: String, required: true },
-        previewSrcList: { type: Array, default: () => [] },
         disableTooltip: { type: Boolean, default: false }
     },
-    emits: ['update:selected', 'detail', 'copy', 'move', 'delete', 'download', 'touchstart', 'touchend', 'touchmove'],
+    emits: ['update:selected', 'preview', 'detail', 'copy', 'move', 'delete', 'download'],
     data() {
         return {
             localSelected: this.selected,
@@ -272,8 +266,6 @@ export default {
     height: 100%;
     object-fit: cover;
     filter: var(--image-preview-filter);
-}
-.video-preview {
     cursor: pointer;
 }
 .file-short-info {

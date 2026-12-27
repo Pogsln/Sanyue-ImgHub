@@ -1,6 +1,11 @@
 <template>
   <el-config-provider :locale="elementLocale">
-    <router-view/>
+    <el-result v-if="initialSessionError" icon="warning" :title="$t('request.checkFailed')" :sub-title="initialSessionError">
+      <template #extra>
+        <el-button type="primary" @click="retrySessionCheck">{{ $t('common.retry') }}</el-button>
+      </template>
+    </el-result>
+    <router-view v-else/>
     <el-dialog
       v-model="adminAuthWarningVisible"
       :title="$t('adminAuthWarning.title')"
@@ -24,6 +29,7 @@
 </template>
 
 <script>
+import { initialSessionError } from '@/router'
 import { mapGetters } from 'vuex'
 import { OverlayScrollbars } from 'overlayscrollbars'
 import zhCnLocale from 'element-plus/es/locale/lang/zh-cn'
@@ -32,8 +38,8 @@ import enLocale from 'element-plus/es/locale/lang/en'
 export default {
   data() {
     return {
-      osInstance: null,
-      imageViewerObserver: null
+      initialSessionError,
+      osInstance: null
     }
   },
   computed: {
@@ -55,18 +61,12 @@ export default {
       } else {
         initScrollbars()
       }
-      this.setupImageViewerObserver()
     })
   },
-  beforeUnmount() {
-    // 清理 MutationObserver
-    if (this.imageViewerObserver) {
-      this.imageViewerObserver.disconnect()
-    }
-  },
-  watch: {
-  },
   methods: {
+    retrySessionCheck() {
+      window.location.reload()
+    },
     openSecuritySettings() {
       this.$store.commit('dismissAdminAuthWarning')
       this.$router.push('/systemConfig#security')
@@ -99,28 +99,6 @@ export default {
       } catch (error) {
         console.error('Failed to initialize OverlayScrollbars:', error)
       }
-    },
-    setupImageViewerObserver() {
-      // 监听图片预览器的打开/关闭，动态控制 OverlayScrollbars
-      this.imageViewerObserver = new MutationObserver((mutations) => {
-        const imageViewer = document.querySelector('.el-image-viewer__wrapper')
-        if (imageViewer) {
-          // 图片预览器打开，禁用滚动
-          if (this.osInstance) {
-            this.osInstance.options({ overflow: { x: 'hidden', y: 'hidden' } })
-          }
-        } else {
-          // 图片预览器关闭，恢复滚动
-          if (this.osInstance) {
-            this.osInstance.options({ overflow: { x: 'hidden', y: 'scroll' } })
-          }
-        }
-      })
-      
-      this.imageViewerObserver.observe(document.body, {
-        childList: true,
-        subtree: true
-      })
     }
   }
 }

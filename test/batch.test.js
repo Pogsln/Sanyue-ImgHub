@@ -3,9 +3,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/utils/fetchWithAuth', () => ({ default: vi.fn() }));
 import fetchWithAuth from '@/utils/fetchWithAuth';
 import BatchProcessor from '@/utils/batchProcessor';
+import IndexRebuilder from '@/utils/indexRebuilder';
 
 beforeEach(() => {
     fetchWithAuth.mockReset();
+});
+
+describe('KV index rebuild', () => {
+    it('continues through an empty page and uses the published count for the completion message', async () => {
+        fetchWithAuth
+            .mockResolvedValueOnce(Response.json({ success: true, sessionId: 'scan' }))
+            .mockResolvedValueOnce(Response.json({ success: true, storedCount: 0, nextCursor: 'next+cursor/=' }))
+            .mockResolvedValueOnce(Response.json({ success: true, storedCount: 2, nextCursor: null }))
+            .mockResolvedValueOnce(Response.json({ success: true, indexedCount: 3 }));
+        const rebuilder = new IndexRebuilder({ onProgress: vi.fn() });
+        await expect(rebuilder.rebuild()).resolves.toEqual({ totalFiles: 3 });
+        expect(JSON.parse(fetchWithAuth.mock.calls[2][1].body).cursor).toBe('next+cursor/=');
+        expect(JSON.parse(fetchWithAuth.mock.calls[3][1].body)).toEqual({ sessionId: 'scan', totalChunks: 2, totalFiles: 2 });
+    });
 });
 
 describe('batch record retrieval', () => {
@@ -25,7 +40,7 @@ describe('batch record retrieval', () => {
         expect(fetchWithAuth.mock.calls[0][1].signal).toBe(processor.abortController.signal);
     });
 
-    it.each([[401, 'AUTH_FAILED'], [403, 'FORBIDDEN'], [500, 'SERVER_ERROR']])('reports HTTP %i as %s', async (status, code) => {
+    it.each([[401, 'AUTH_FAILED'], [403, 'FORBIDDEN'], [429, 'RATE_LIMITED'], [500, 'SERVER_ERROR']])('reports HTTP %i as %s', async (status, code) => {
         fetchWithAuth.mockResolvedValue(new Response('{}', { status }));
         const onError = vi.fn();
         const processor = new BatchProcessor({ onError });

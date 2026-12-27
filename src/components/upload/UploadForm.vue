@@ -90,31 +90,12 @@
                     >
                         {{ $t('upload.pasteUploadBtn') }}
                     </el-button>
-                    <div
-                        class="paste-card-method-group"
-                        :class="{ 'is-external': pasteUploadMethod === 'external' }"
-                        role="group"
+                    <el-segmented v-model="pasteUploadMethod" class="paste-card-method-group"
                         :aria-label="$t('upload.switchUploadMethod')"
-                    >
-                        <button
-                            class="paste-card-method-button"
-                            :class="{ 'is-active': pasteUploadMethod === 'save' }"
-                            type="button"
-                            :aria-pressed="pasteUploadMethod === 'save'"
-                            @click="pasteUploadMethod = 'save'"
-                        >
-                            {{ $t('upload.pasteSave') }}
-                        </button>
-                        <button
-                            class="paste-card-method-button"
-                            :class="{ 'is-active': pasteUploadMethod === 'external' }"
-                            type="button"
-                            :aria-pressed="pasteUploadMethod === 'external'"
-                            @click="pasteUploadMethod = 'external'"
-                        >
-                            {{ $t('upload.pasteExternal') }}
-                        </button>
-                    </div>
+                        :options="[
+                            { value: 'save', label: $t('upload.pasteSave') },
+                            { value: 'external', label: $t('upload.pasteExternal') }
+                        ]"/>
                 </div>
             </el-card>
         </div>
@@ -199,7 +180,7 @@
                         :file="file"
                         @copy="handleCopy"
                         @remove="handleRemove"
-                        @preview-error="(f) => f.url = require('@/assets/404.png')"
+                        @preview-error="handlePreviewError"
                     />
                 </el-scrollbar>
             </div>
@@ -209,6 +190,7 @@
 
 <script>
 import axios from '@/utils/axios'
+import { startTask } from '@/utils/toast'
 import * as imageConversion from 'image-conversion'
 import { mapGetters } from 'vuex'
 import { buildFileUrls, updateFileListUrls, getUrlByFormat } from '@/utils/upload/urlBuilder'
@@ -224,6 +206,16 @@ import {
     joinUploadFolder
 } from '@/utils/upload/directoryTraversal'
 import UploadFileItem from '@/components/upload/UploadFileItem.vue'
+import { getPreviewFallback } from '@/utils/assetCdn'
+
+function notifyUpload(fileItem, notify, type, message) {
+    if (fileItem.mergeTask) {
+        fileItem.mergeTask.finish(type, message)
+        delete fileItem.mergeTask
+    } else {
+        notify[type](message)
+    }
+}
 
 const COPY_FORMATS = [
     { value: 'url', label: 'URL', initial: 'U', icon: 'link' },
@@ -438,6 +430,7 @@ mounted() {
 beforeUnmount() {
     document.removeEventListener('paste', this.handlePaste)
     document.removeEventListener('keydown', this.handlePasteShortcut)
+    for (const file of this.fileList) file.mergeTask?.close()
     // 清理状态
     this.uploadQueue = []
     this.fileList = []
@@ -549,16 +542,9 @@ methods: {
             return
         }
 
-        // HuggingFace 渠道：根据文件大小选择上传方式
-        // 小文件（<20MB）：通过 CF Workers 代理上传
-        // 大文件（>=20MB）：前端直传到 HuggingFace S3，绕过 CF Workers 限制
-        if (uploadChannel === 'huggingface') {
-            const HF_DIRECT_THRESHOLD = 20 * 1024 * 1024 // 20MB
-            if (file.file.size >= HF_DIRECT_THRESHOLD) {
-                this.uploadToHuggingFaceDirect(file)
-            } else {
-                this.uploadSingleFile(file)
-            }
+        // 大文件初始化时由服务端选定 HF 渠道，再按存储类型走 LFS 或 S3 分块。
+        if (uploadChannel === 'huggingface' && file.file.size >= 20 * 1024 * 1024) {
+            this.uploadFileInChunks(file)
             return
         }
 
@@ -710,18 +696,6 @@ methods: {
         const uploadNameType = uploadChannel === 'external' ? 'default' : this.uploadNameType
         const targetUploadFolder = this.getFileUploadFolder(file)
 
-        // HuggingFace 渠道：在前端预计算 SHA256
-        let precomputedSha256 = null
-        if (uploadChannel === 'huggingface') {
-            try {
-                console.log('Computing SHA256 for HuggingFace chunked upload...')
-                precomputedSha256 = await computeSha256(file.file)
-                console.log('SHA256 computed:', precomputedSha256)
-            } catch (err) {
-                console.error('Failed to compute SHA256:', err)
-            }
-        }
-
         try {
             // 第一步：初始化分块上传，获取uploadId
             const initFormData = new FormData()
@@ -741,6 +715,7 @@ methods: {
                     '&initChunked=true',
                 method: 'post',
                 data: initFormData,
+                signal: abortController.signal,
                 withAuthCode: true
             })
 
@@ -748,15 +723,16 @@ methods: {
                 throw new Error(this.$t('uploadForm.chunkInitFailed') + ': ' + initResponse.data.message)
             }
 
+            if (initResponse.data.storageType === 'dataset') {
+                await this.uploadToHuggingFaceDirect(file, initResponse.data.channelName, abortController)
+                return
+            }
             const uploadId = initResponse.data.uploadId
             console.log('分块上传初始化成功，uploadId:', uploadId)
 
             // 记录 totalChunks 和 uploadId 到文件项，用于后续清理
-            const fileItem = this.fileList.find(item => item.uid === file.file.uid)
-            if (fileItem) {
-                fileItem.totalChunks = totalChunks
-                fileItem.uploadId = uploadId
-            }
+            fileItem.totalChunks = totalChunks
+            fileItem.uploadId = uploadId
 
             // 第二步：并发上传所有分块
             const maxConcurrency = 3 // 最大并发数
@@ -866,22 +842,16 @@ methods: {
                 throw uploadError || new Error(errorMsg || this.$t('uploadForm.uploadError'))
             }
 
-            // 第三步：所有分块上传完成，发送合并请求
-            this.$message({
-                type: 'info',
-                message: this.$t('uploadForm.chunkMerging'),
-                duration: 0 // 不自动关闭
-            })
-
+            // 合并结果由上传成功或失败的回调显示。
+            if (this.fileList.includes(fileItem) && !abortController.signal.aborted) {
+                const label = this.$t('uploadForm.chunkMerging', { name: this.truncateFilename(file.file.name) })
+                fileItem.mergeTask = startTask(this.$message, label, abortController.signal)
+            }
             const mergeFormData = new FormData()
             mergeFormData.append('uploadId', uploadId)
             mergeFormData.append('totalChunks', totalChunks.toString())
             mergeFormData.append('originalFileName', file.file.name)
             mergeFormData.append('originalFileType', fileType)
-            // HuggingFace 渠道：传递预计算的 SHA256
-            if (precomputedSha256) {
-                mergeFormData.append('sha256', precomputedSha256)
-            }
 
             const response = await axios({
                 url: '/upload' + 
@@ -895,13 +865,9 @@ methods: {
                     '&chunked=true&merge=true',
                 method: 'post',
                 data: mergeFormData,
+                signal: abortController.signal,
                 withAuthCode: true
             })
-            
-            // 关闭提示
-            this.$message.closeAll()
-
-            // 同步处理完成
             file.onSuccess(response, file.file)
         } catch (err) {
             // 如果是取消操作，不加入异常列表
@@ -933,11 +899,15 @@ methods: {
                 file.onError(err, file.file)
             }
         } finally {
-            // 清理 AbortController
             this.abortControllers.delete(file.file.uid)
-            // 调用并发控制的完成回调
+            fileItem.mergeTask?.close()
+            delete fileItem.mergeTask
             this.onUploadComplete()
         }
+    },
+    handlePreviewError(file) {
+        const fallback = getPreviewFallback(file.url, require('@/assets/404.png'))
+        if (fallback) file.url = fallback
     },
     handleRemove(file) {
         // 如果文件正在上传，取消上传
@@ -990,16 +960,13 @@ methods: {
             // Save to history
             this.saveToHistory(fileItem)
 
-            this.$message({
-                type: 'success',
-                message: this.$t('uploadForm.uploadSuccess', { name: this.truncateFilename(file.name) })
-            })
+            notifyUpload(fileItem, this.$message, 'success', this.$t('uploadForm.uploadSuccess', { name: this.truncateFilename(file.name) }))
             setTimeout(() => {
                 const item = this.fileList.find(item => item.uid === file.uid)
                 if (item) item.status = 'done'
             }, 1000)
         } catch (error) {
-            this.$message.error(this.$t('uploadForm.uploadFailed', { name: this.truncateFilename(file.name) }))
+            notifyUpload(fileItem, this.$message, 'error', this.$t('uploadForm.uploadFailed', { name: this.truncateFilename(file.name) }))
             fileItem.status = 'exception'
         }
         // 注意：并发控制的 onUploadComplete 已在各上传方法的 finally 中调用
@@ -1024,7 +991,7 @@ methods: {
         if (!fileItem) return // 文件已被删除
         
         const formatBlocked = isUploadFormatError(err)
-        this.$message.error(this.$t(formatBlocked ? 'uploadForm.formatNotAllowed' : 'uploadForm.uploadFailed', { name: this.truncateFilename(file.name) }))
+        notifyUpload(fileItem, this.$message, 'error', this.$t(formatBlocked ? 'uploadForm.formatNotAllowed' : 'uploadForm.uploadFailed', { name: this.truncateFilename(file.name) }))
         fileItem.status = 'exception'
         fileItem.formatBlocked = formatBlocked
         
@@ -1483,142 +1450,100 @@ methods: {
             }
         }, this.retryDelay);
     },
-    // HuggingFace 大文件直传（绕过 CF Workers 限制）
-    // 流程：前端计算 SHA256 → 获取 S3 上传 URL → 直传到 S3 → 提交文件引用
-    async uploadToHuggingFaceDirect(file) {
-        const fileItem = this.fileList.find(item => item.uid === file.file.uid);
-        if (!fileItem) return;
-
-        // 创建 AbortController 用于取消上传
-        const abortController = new AbortController();
-        this.abortControllers.set(file.file.uid, abortController);
+    // Dataset 文件直传 LFS，完成后将文件引用提交到选定的渠道。
+    async uploadToHuggingFaceDirect(file, channelName, abortController) {
         const targetUploadFolder = this.getFileUploadFolder(file);
 
-        try {
-            console.log('=== HuggingFace Direct Upload ===');
-            console.log('File:', file.file.name, 'Size:', file.file.size);
+        // 1. 计算 SHA256
+        file.onProgress({ percent: 5, file: file.file });
+        const sha256 = await computeSha256(file.file);
 
-            // 1. 计算 SHA256
-            file.onProgress({ percent: 5, file: file.file });
-            console.log('Computing SHA256...');
-            const sha256 = await computeSha256(file.file);
-            console.log('SHA256:', sha256);
+        // 检查是否已取消
+        if (abortController.signal.aborted) return;
 
-            // 检查是否已取消
-            if (abortController.signal.aborted) {
-                console.log('HuggingFace 上传已取消:', file.file.name);
-                return;
-            }
+        // 2. 获取文件样本（前512字节的base64）
+        const sampleBytes = new Uint8Array(await file.file.slice(0, 512).arrayBuffer());
+        const fileSample = btoa(String.fromCharCode(...sampleBytes));
 
-            // 2. 获取文件样本（前512字节的base64）
-            const sampleBytes = new Uint8Array(await file.file.slice(0, 512).arrayBuffer());
-            const fileSample = btoa(String.fromCharCode(...sampleBytes));
+        // 3. 获取 LFS 上传 URL
+        file.onProgress({ percent: 10, file: file.file });
+        const uploadInfoRes = await axios({
+            url: '/upload/huggingface/getUploadUrl' + expireQuery(this.expire, '?'),
+            method: 'post',
+            data: {
+                fileSize: file.file.size,
+                fileName: file.file.name,
+                fileType: file.file.type,
+                sha256,
+                fileSample,
+                channelName,
+                uploadNameType: this.uploadNameType,
+                uploadFolder: targetUploadFolder
+            },
+            withAuthCode: true,
+            signal: abortController.signal
+        });
 
-            // 3. 获取 LFS 上传 URL
-            file.onProgress({ percent: 10, file: file.file });
-            console.log('Getting LFS upload URL...');
-            const uploadInfoRes = await axios({
-                url: '/upload/huggingface/getUploadUrl' + expireQuery(this.expire, '?'),
-                method: 'post',
-                data: {
-                    fileSize: file.file.size,
-                    fileName: file.file.name,
-                    fileType: file.file.type,
-                    sha256,
-                    fileSample,
-                    channelName: this.channelName, // 传递指定的渠道名称
-                    uploadNameType: this.uploadNameType,
-                    uploadFolder: targetUploadFolder
-                },
-                withAuthCode: true,
-                signal: abortController.signal
-            });
+        if (!uploadInfoRes.data.success) {
+            throw new Error(uploadInfoRes.data.error || 'Failed to get upload URL');
+        }
 
-            if (!uploadInfoRes.data.success) {
-                throw new Error(uploadInfoRes.data.error || 'Failed to get upload URL');
-            }
+        const uploadInfo = uploadInfoRes.data;
 
-            const uploadInfo = uploadInfoRes.data;
-            console.log('Upload info:', uploadInfo);
+        // 检查文件是否已存在
+        if (uploadInfo.alreadyExists) {
+            file.onProgress({ percent: 90, file: file.file });
+        } else if (uploadInfo.needsLfs && uploadInfo.uploadAction) {
+            // 4. 上传到 LFS
+            const { href, header } = uploadInfo.uploadAction;
 
-            // 检查文件是否已存在
-            if (uploadInfo.alreadyExists) {
-                console.log('File already exists in LFS, skipping upload');
-                file.onProgress({ percent: 90, file: file.file });
-            } else if (uploadInfo.needsLfs && uploadInfo.uploadAction) {
-                // 4. 直接上传到 S3
-                const { href, header } = uploadInfo.uploadAction;
+            if (header?.chunk_size) {
+                // 分片上传
+                await this.uploadToHuggingFaceMultipart(file, uploadInfo, abortController);
+            } else {
+                // 基本上传
+                const uploadRes = await fetch(href, {
+                    method: 'PUT',
+                    headers: header || {},
+                    body: file.file,
+                    signal: abortController.signal
+                });
 
-                if (header?.chunk_size) {
-                    // 分片上传
-                    await this.uploadToHuggingFaceMultipart(file, uploadInfo, abortController);
-                } else {
-                    // 基本上传
-                    console.log('Uploading to S3 (basic)...');
-                    const uploadRes = await fetch(href, {
-                        method: 'PUT',
-                        headers: header || {},
-                        body: file.file,
-                        signal: abortController.signal
-                    });
-
-                    if (!uploadRes.ok) {
-                        const error = await uploadRes.text();
-                        throw new Error(`S3 upload failed: ${uploadRes.status} - ${error}`);
-                    }
-                    console.log('S3 upload complete');
+                if (!uploadRes.ok) {
+                    const error = await uploadRes.text();
+                    throw new Error(`S3 upload failed: ${uploadRes.status} - ${error}`);
                 }
             }
-
-            // 检查是否已取消
-            if (abortController.signal.aborted) {
-                console.log('HuggingFace 上传已取消:', file.file.name);
-                return;
-            }
-
-            // 5. 提交文件引用
-            file.onProgress({ percent: 95, file: file.file });
-            console.log('Committing file...');
-            const commitRes = await axios({
-                url: '/upload/huggingface/commitUpload' + expireQuery(this.expire, '?'),
-                method: 'post',
-                data: {
-                    fullId: uploadInfo.fullId,
-                    filePath: uploadInfo.filePath,
-                    sha256,
-                    fileSize: file.file.size,
-                    fileName: file.file.name,
-                    fileType: file.file.type,
-                    channelName: uploadInfo.channelName
-                },
-                withAuthCode: true,
-                signal: abortController.signal
-            });
-
-            if (!commitRes.data.success) {
-                throw new Error(commitRes.data.error || 'Failed to commit file');
-            }
-
-            console.log('Upload complete:', commitRes.data);
-            file.onSuccess(commitRes, file.file);
-
-        } catch (err) {
-            // 如果是取消操作，不加入异常列表
-            if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED' || err.name === 'AbortError') {
-                console.log('HuggingFace 上传已取消:', file.file.name);
-                return;
-            }
-            console.error('HuggingFace direct upload error:', err);
-            this.exceptionList.push(file);
-            file.onError(err, file.file);
-        } finally {
-            // 清理 AbortController
-            this.abortControllers.delete(file.file.uid);
-            // 调用并发控制的完成回调
-            this.onUploadComplete();
         }
+
+        // 检查是否已取消
+        if (abortController.signal.aborted) return;
+
+        // 5. 提交文件引用
+        file.onProgress({ percent: 95, file: file.file });
+        const commitRes = await axios({
+            url: '/upload/huggingface/commitUpload' + expireQuery(this.expire, '?'),
+            method: 'post',
+            data: {
+                fullId: uploadInfo.fullId,
+                filePath: uploadInfo.filePath,
+                sha256,
+                fileSize: file.file.size,
+                fileName: file.file.name,
+                fileType: file.file.type,
+                channelName: uploadInfo.channelName
+            },
+            withAuthCode: true,
+            signal: abortController.signal
+        });
+
+        if (!commitRes.data.success) {
+            throw new Error(commitRes.data.error || 'Failed to commit file');
+        }
+
+        file.onSuccess(commitRes, file.file);
     },
-    // HuggingFace 分片上传到 S3
+    // Dataset 文件分片直传
     async uploadToHuggingFaceMultipart(file, uploadInfo, abortController) {
         const { uploadAction } = uploadInfo;
         const { href: completionUrl, header } = uploadAction;
@@ -1785,19 +1710,17 @@ beforeDestroy() {
     }
 }
 .upload-form {
-    --upload-card-height: 45vh;
-    --upload-card-busy-height: 17vh;
-    --upload-list-height: 7vh;
+    --upload-card-height: calc(var(--landing-height) * 0.45);
+    --upload-card-busy-height: calc(var(--landing-height) * 0.17);
+    --upload-list-height: max(48px, var(--landing-height) * 0.07);
     --upload-list-inner-height: var(--upload-list-height);
     --upload-list-busy-height: calc(var(--upload-card-height) - var(--upload-card-busy-height) + var(--upload-list-height));
     --upload-list-gap: 10px;
     --upload-list-radius: 15px;
-    --upload-card-vertical-padding: 40px;
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
     align-items: center;
-    height: calc(var(--upload-card-height) + var(--upload-list-height) + var(--upload-list-gap) + var(--upload-card-vertical-padding));
 }
 .upload-list-card {
     width: 55vw;
@@ -1826,6 +1749,18 @@ beforeDestroy() {
     width: 100%;
     height: 100%;
     overflow: hidden;
+}
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+    .upload-form {
+        --upload-card-height: clamp(184px, var(--landing-height) * 0.45, 400px);
+        --upload-card-busy-height: clamp(98px, var(--landing-height) * 0.17, 152px);
+        --upload-list-height: clamp(48px, var(--landing-height) * 0.07, 64px);
+    }
+}
+@media (pointer: coarse) and (max-height: 500px) {
+    .upload-form {
+        --upload-card-height: clamp(140px, var(--landing-height) * 0.35, 184px);
+    }
 }
 @media (max-width: 768px) {
     .upload-list-card {
@@ -2070,7 +2005,10 @@ beforeDestroy() {
 .el-upload__text.upload-list-busy {
     font-size: small;
 }
-@media (max-width: 768px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+    :deep(.el-upload-dragger) {
+        padding: 8px 10px;
+    }
     .el-upload__text,
     .el-upload__text.upload-list-busy {
         font-size: 12px;
@@ -2093,12 +2031,13 @@ html.dark .el-upload__text :deep(em) {
 .el-icon--upload.upload-list-busy {
     font-size: 60px;
 }
-@media (max-width: 768px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
     .el-icon--upload {
         font-size: 50px;
     }
     .el-icon--upload.upload-list-busy {
         font-size: 30px;
+        margin-bottom: 4px;
     }
 }
 
@@ -2298,78 +2237,18 @@ html.dark .el-upload__text :deep(em) {
     margin-top: 10px;
 }
 
+.upload-card-busy .paste-card-method-group {
+    --segment-height: 32px;
+}
+
 /* 转存 / 外链分段选择 */
 .paste-card-method-group {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
     width: 158px;
-    height: 38px;
-    box-sizing: border-box;
-    gap: 2px;
-    padding: 3px;
-    background: var(--glass-bg);
-    border: 1px solid var(--glass-border);
-    border-radius: 10px;
-    overflow: hidden;
-}
-
-.paste-card-method-group::before {
-    content: "";
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: calc((100% - 8px) / 2);
-    height: calc(100% - 6px);
-    border-radius: 7px;
-    background: color-mix(in srgb, var(--primary-color) 14%, transparent);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 42%, var(--glass-border)) inset;
-    transform: translateX(0);
-    transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
-    pointer-events: none;
-}
-
-.paste-card-method-group.is-external::before {
-    transform: translateX(calc(100% + 2px));
-}
-
-.paste-card-method-button {
-    position: relative;
-    z-index: 1;
-    display: inline-flex;
-    flex: 1 1 0;
-    align-items: center;
-    justify-content: center;
-    min-width: 0;
-    height: 30px;
-    box-sizing: border-box;
-    padding: 0 14px;
-    border: none;
-    border-radius: 7px;
-    background: transparent;
-    font-weight: 500;
-    font-size: 13px;
-    line-height: 1;
-    color: var(--el-text-color-secondary);
-    cursor: pointer;
-    transition: color 0.2s ease;
-}
-
-.paste-card-method-button:hover {
-    color: var(--primary-color-accent);
-}
-
-.paste-card-method-button.is-active {
-    color: var(--primary-color-accent);
-}
-
-.paste-card-method-button:focus-visible {
-    outline: none;
-    color: var(--primary-color-accent);
+    --segment-height: 38px;
 }
 
 /* Mobile responsive for paste card */
-@media (max-width: 768px) {
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
     .paste-card {
         height: var(--upload-card-height);
         min-height: 0;
@@ -2428,26 +2307,12 @@ html.dark .el-upload__text :deep(em) {
         margin-top: 6px;
     }
 
+    .upload-card-busy .paste-card-method-group,
     .paste-card-method-group {
         width: 112px;
-        height: 28px;
-        padding: 2px;
-        border-radius: 8px;
-    }
-
-    .paste-card-method-group::before {
-        top: 2px;
-        left: 2px;
-        width: calc((100% - 6px) / 2);
-        height: calc(100% - 4px);
-        border-radius: 6px;
-    }
-
-    .paste-card-method-button {
-        height: 22px;
-        padding: 0 8px;
-        font-size: 10px;
-        border-radius: 6px;
+        --segment-height: 28px;
+        --segment-padding: 2px;
+        --segment-font-size: 11px;
     }
 }
 
