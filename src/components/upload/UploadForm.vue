@@ -194,6 +194,7 @@ import { startTask } from '@/utils/toast'
 import * as imageConversion from 'image-conversion'
 import { mapGetters } from 'vuex'
 import { buildFileUrls, updateFileListUrls, getUrlByFormat } from '@/utils/upload/urlBuilder'
+import { databaseErrorMessage, requestErrorMessage } from '@/utils/requestError'
 import { isUploadFormatError } from '@/utils/upload/fileFormat'
 import { computeSha256 } from '@/utils/upload/sha256'
 import { expireQuery } from '@/utils/fileExpiry'
@@ -516,25 +517,20 @@ methods: {
     },
     uploadFile(file) {
         // 如果fileList中不存在该文件，说明已被删除，直接返回
-        if (!this.fileList.find(item => item.uid === file.file.uid)) {
-            return
-        }
+        const fileItem = this.fileList.find(item => item.uid === file.file.uid)
+        if (!fileItem) return
         
         // 并发控制：如果当前上传数已达上限，加入队列等待
         if (this.activeUploads >= this.maxConcurrentUploads) {
             this.uploadQueue.push(file)
-            const waitingItem = this.fileList.find(item => item.uid === file.file.uid)
-            if (waitingItem) waitingItem.status = 'waiting'
+            fileItem.status = 'waiting'
             return
         }
         
         // 开始上传，增加计数
         this.activeUploads++
-        const uploadingItem = this.fileList.find(item => item.uid === file.file.uid)
-        if (uploadingItem) uploadingItem.status = 'uploading'
-
-        const fileItem = this.fileList.find(item => item.uid === file.file.uid)
-        const uploadChannel = fileItem?.uploadChannel || this.uploadChannel
+        fileItem.status = 'uploading'
+        const uploadChannel = fileItem.uploadChannel || this.uploadChannel
 
         // 如果上传渠道为外链，直接使用外链上传
         if (uploadChannel === 'external') {
@@ -542,26 +538,24 @@ methods: {
             return
         }
 
-        // 大文件初始化时由服务端选定 HF 渠道，再按存储类型走 LFS 或 S3 分块。
-        if (uploadChannel === 'huggingface' && file.file.size >= 20 * 1024 * 1024) {
-            this.uploadFileInChunks(file)
+        const limits = this.$store?.getters?.userConfig?.uploadLimits
+        const exceedsSiteLimit = file.file.size > limits?.maxFileSize
+        const exceedsWebdavLimit = uploadChannel === 'webdav' && file.file.size > limits?.singleFileSize
+        if (exceedsSiteLimit || exceedsWebdavLimit) {
+            fileItem.status = 'exception'
+            fileItem.skipAutoRetry = true
+            const key = exceedsSiteLimit ? 'uploadForm.siteSizeLimit' : 'uploadForm.webdavSizeLimit'
+            notifyUpload(fileItem, this.$message, 'error', this.$t(key, {
+                name: this.truncateFilename(file.file.name),
+                size: exceedsSiteLimit ? limits.maxFileSize / 1_000_000 : limits.singleFileSize / 1024 / 1024
+            }))
+            this.onUploadComplete()
             return
         }
-
-        // Discord 渠道：限制 10MB，超过 9MB 就用分块上传（留安全余量）
-        if (uploadChannel === 'discord') {
-            const DISCORD_CHUNK_THRESHOLD = 9 * 1024 * 1024 // 9MB
-            if (file.file.size > DISCORD_CHUNK_THRESHOLD) {
-                this.uploadFileInChunks(file)
-            } else {
-                this.uploadSingleFile(file)
-            }
-            return
-        }
-
-        // 其他渠道，检查文件大小，决定是否使用分块上传
-        const CHUNK_THRESHOLD = 20 * 1024 * 1024 // 20MB
-        if (file.file.size > CHUNK_THRESHOLD) {
+        const channelLimit = (uploadChannel === 'discord' ? 9 : 20) * 1024 * 1024
+        const threshold = Math.min(channelLimit, limits?.singleFileSize ?? Infinity)
+        // HF 在 20 MiB 时就要初始化，由服务端决定使用 Dataset 直传还是 S3 分块。
+        if (file.file.size > threshold || (uploadChannel === 'huggingface' && file.file.size >= channelLimit)) {
             this.uploadFileInChunks(file)
         } else {
             this.uploadSingleFile(file)
@@ -595,58 +589,60 @@ methods: {
             this.uploading = false
         }
     },
-    // 单文件上传
-    async uploadSingleFile(file) {
-        const fileItem = this.fileList.find(item => item.uid === file.file.uid)
-        if (!fileItem) return // 文件已被删除
-        
-        const needServerCompress = fileItem.serverCompress
-        const uploadChannel = fileItem.uploadChannel || this.uploadChannel
-        const autoRetry = this.autoRetry && uploadChannel !== 'external'
+    // 普通上传和 Dataset 回退共用请求，队列和取消状态由调用方管理
+    sendSingleFile(file, { uploadChannel, channelName, serverCompress, uploadFolder, autoRetry, signal, sha256 }) {
         const uploadNameType = uploadChannel === 'external' ? 'default' : this.uploadNameType
-        const targetUploadFolder = this.getFileUploadFolder(file)
-        
-        // 创建 AbortController 用于取消上传
-        const abortController = new AbortController()
-        this.abortControllers.set(file.file.uid, abortController)
-        
         const formData = new FormData()
         formData.append('file', file.file)
         if (uploadChannel === 'external') {
             formData.append('url', file.file.url)
         }
 
-        // HuggingFace 渠道：在前端预计算 SHA256，避免后端 CPU 超时
-        if (uploadChannel === 'huggingface') {
-            try {
-                console.log('Computing SHA256 for HuggingFace upload...')
-                const sha256 = await computeSha256(file.file)
-                formData.append('sha256', sha256)
-                console.log('SHA256 computed:', sha256)
-            } catch (err) {
-                console.error('Failed to compute SHA256:', err)
-                // 继续上传，让后端计算（可能会超时）
-            }
-        }
+        if (sha256) formData.append('sha256', sha256)
 
-        axios({
-            url: '/upload' + 
-                '?serverCompress=' + needServerCompress + 
-                '&uploadChannel=' + uploadChannel + 
-                (this.channelName ? '&channelName=' + encodeURIComponent(this.channelName) : '') +
-                '&uploadNameType=' + uploadNameType + 
-                '&autoRetry=' + autoRetry + 
-                '&uploadFolder=' + encodeURIComponent(targetUploadFolder) +
+        return axios({
+            url: '/upload' +
+                '?serverCompress=' + serverCompress +
+                '&uploadChannel=' + uploadChannel +
+                (channelName ? '&channelName=' + encodeURIComponent(channelName) : '') +
+                '&uploadNameType=' + uploadNameType +
+                '&autoRetry=' + autoRetry +
+                '&uploadFolder=' + encodeURIComponent(uploadFolder) +
                 expireQuery(this.expire),
             method: 'post',
             data: formData,
             withAuthCode: true,
-            signal: abortController.signal, // 添加取消信号
+            signal,
             onUploadProgress: (progressEvent) => {
                 const percentCompleted = Math.round((progressEvent.loaded / progressEvent.total) * 100)
                 file.onProgress({ percent: percentCompleted, file: file.file })
             }
-        }).then(res => {
+        })
+    },
+    async uploadSingleFile(file) {
+        const fileItem = this.fileList.find(item => item.uid === file.file.uid)
+        if (!fileItem) return
+
+        const uploadChannel = fileItem.uploadChannel || this.uploadChannel
+        const abortController = new AbortController()
+        this.abortControllers.set(file.file.uid, abortController)
+        const options = {
+            uploadChannel,
+            channelName: this.channelName,
+            serverCompress: fileItem.serverCompress,
+            uploadFolder: this.getFileUploadFolder(file),
+            autoRetry: this.autoRetry && uploadChannel !== 'external',
+            signal: abortController.signal
+        }
+        if (uploadChannel === 'huggingface') {
+            try {
+                options.sha256 = await computeSha256(file.file)
+            } catch (err) {
+                console.warn('Failed to compute SHA256, using server fallback:', err)
+            }
+        }
+
+        return this.sendSingleFile(file, options).then(res => {
             file.onSuccess(res, file.file)
         }).catch(err => {
             // 如果是取消操作，不加入异常列表
@@ -680,13 +676,10 @@ methods: {
         const abortController = new AbortController()
         this.abortControllers.set(file.file.uid, abortController)
         
-        // Discord 使用 9MB 分块（留安全余量，Discord 限制 10MB）
-        // Telegram 使用 16MB 分块（TG Bot getFile 下载限制 20MB，留 4MB 安全余量）
-        // 其他渠道使用 16MB 分块
-        const CHUNK_SIZE = uploadChannel === 'discord' 
-            ? 9 * 1024 * 1024  // 9MB for Discord
-            : 16 * 1024 * 1024 // 16MB for Telegram and others (TG getFile limit: 20MB)
-        
+        const defaultChunkSize = (uploadChannel === 'discord' ? 9 : 16) * 1024 * 1024
+        const limits = this.$store?.getters?.userConfig?.uploadLimits
+        const CHUNK_SIZE = Math.min(defaultChunkSize, limits?.chunkSize ?? Infinity)
+
         const fileSize = file.file.size
         const fileType = file.file.type || 'application/octet-stream'
         const totalChunks = Math.ceil(fileSize / CHUNK_SIZE)
@@ -724,7 +717,7 @@ methods: {
             }
 
             if (initResponse.data.storageType === 'dataset') {
-                await this.uploadToHuggingFaceDirect(file, initResponse.data.channelName, abortController)
+                await this.uploadToHuggingFaceDirect(file, initResponse.data.channelName, abortController, needServerCompress)
                 return
             }
             const uploadId = initResponse.data.uploadId
@@ -990,13 +983,28 @@ methods: {
         const fileItem = this.fileList.find(item => item.uid === file.uid)
         if (!fileItem) return // 文件已被删除
         
+        const name = this.truncateFilename(file.name)
+        const data = err.response?.data
+        const reason = databaseErrorMessage(data?.code)
         const formatBlocked = isUploadFormatError(err)
-        notifyUpload(fileItem, this.$message, 'error', this.$t(formatBlocked ? 'uploadForm.formatNotAllowed' : 'uploadForm.uploadFailed', { name: this.truncateFilename(file.name) }))
+        let message
+        if (reason) {
+            const saved = data.operation === 'DATABASE_LABEL' && data.code !== 'DATABASE_LABEL'
+            message = this.$t(saved ? 'uploadForm.labelError' : 'uploadForm.databaseError', { name, reason })
+        } else if (data?.code === 'FILE_CHANGED') {
+            message = this.$t('uploadForm.fileChanged', { name })
+        } else if (err.response?.status === 413) {
+            message = this.$t('uploadForm.fileTooLarge', { name })
+        } else if (err.response?.status === 429) {
+            message = requestErrorMessage(err)
+        } else {
+            message = this.$t(formatBlocked ? 'uploadForm.formatNotAllowed' : 'uploadForm.uploadFailed', { name })
+        }
+        notifyUpload(fileItem, this.$message, 'error', message)
         fileItem.status = 'exception'
-        fileItem.formatBlocked = formatBlocked
-        
-        // 如果开启了自动重试，安排自动重试
-        if (this.autoReUpload && !formatBlocked) {
+        // 同批其他文件也可能触发重试定时器，队列执行时仍需检查此标记。
+        fileItem.skipAutoRetry = formatBlocked || data?.retryable === false || [413, 429].includes(err.response?.status)
+        if (this.autoReUpload && !fileItem.skipAutoRetry) {
             this.scheduleAutoRetry();
         }
         // 注意：并发控制的 onUploadComplete 已在各上传方法的 finally 中调用
@@ -1368,7 +1376,9 @@ methods: {
                         .catch(error => {
                             this.$message({
                                 type: 'warning',
-                                message: this.$t('uploadForm.urlRequestFailed')
+                                message: this.$t(error.response?.status === 413
+                                    ? 'uploadForm.urlFileTooLarge'
+                                    : 'uploadForm.urlRequestFailed')
                             });
                         });
                     }
@@ -1410,8 +1420,8 @@ methods: {
             // 手动重试开启一轮新的尝试，不受上一轮自动重试次数限制
             if (isManualRetry) {
                 fileItem.retryCount = 0
-                fileItem.formatBlocked = false
-            } else if (fileItem.formatBlocked) {
+                fileItem.skipAutoRetry = false
+            } else if (fileItem.skipAutoRetry) {
                 this.exceptionList.push(file)
                 return
             }
@@ -1451,7 +1461,7 @@ methods: {
         }, this.retryDelay);
     },
     // Dataset 文件直传 LFS，完成后将文件引用提交到选定的渠道。
-    async uploadToHuggingFaceDirect(file, channelName, abortController) {
+    async uploadToHuggingFaceDirect(file, channelName, abortController, serverCompress) {
         const targetUploadFolder = this.getFileUploadFolder(file);
 
         // 1. 计算 SHA256
@@ -1490,7 +1500,21 @@ methods: {
 
         const uploadInfo = uploadInfoRes.data;
 
-        // 检查文件是否已存在
+        if (abortController.signal.aborted) return;
+        if (uploadInfo.needsLfs === false) {
+            const response = await this.sendSingleFile(file, {
+                uploadChannel: 'huggingface',
+                channelName: uploadInfo.channelName,
+                serverCompress,
+                uploadFolder: targetUploadFolder,
+                autoRetry: false,
+                signal: abortController.signal,
+                sha256
+            });
+            file.onSuccess(response, file.file);
+            return;
+        }
+
         if (uploadInfo.alreadyExists) {
             file.onProgress({ percent: 90, file: file.file });
         } else if (uploadInfo.needsLfs && uploadInfo.uploadAction) {
@@ -1514,6 +1538,8 @@ methods: {
                     throw new Error(`S3 upload failed: ${uploadRes.status} - ${error}`);
                 }
             }
+        } else {
+            throw new Error('Missing Hugging Face upload action');
         }
 
         // 检查是否已取消
@@ -2435,12 +2461,6 @@ html.dark .el-upload__text :deep(em) {
     box-shadow: var(--glass-shadow);
 }
 
-.modern-action-group:hover {
-    background: var(--glass-bg);
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-shadow);
-}
-
 .modern-action-btn {
     display: flex;
     align-items: center;
@@ -2452,9 +2472,8 @@ html.dark .el-upload__text :deep(em) {
     background: var(--upload-action-btn-bg);
     color: var(--upload-action-btn-color);
     cursor: pointer;
-    transition: background-color 0.22s ease, color 0.22s ease, box-shadow 0.22s ease, transform 0.22s ease;
+    transition: background-color 0.22s ease, color 0.22s ease, transform 0.22s ease;
     font-size: 14px;
-    box-shadow: var(--upload-action-btn-shadow);
     position: relative;
     overflow: hidden;
     outline: none !important;
@@ -2477,7 +2496,6 @@ html.dark .el-upload__text :deep(em) {
 
 .modern-action-btn:hover {
     background: var(--upload-action-btn-hover-bg);
-    box-shadow: var(--upload-action-btn-hover-shadow);
 }
 
 .modern-action-btn:hover::before {
@@ -2486,7 +2504,6 @@ html.dark .el-upload__text :deep(em) {
 
 .modern-action-btn:active {
     transform: translateY(0) scale(0.97);
-    box-shadow: var(--upload-action-btn-active-shadow);
 }
 
 .modern-action-btn-copy {
@@ -2514,7 +2531,6 @@ html.dark .el-upload__text :deep(em) {
 
 .modern-action-btn-danger:hover {
     background: var(--upload-action-danger-hover-bg);
-    box-shadow: var(--upload-action-danger-hover-shadow);
 }
 
 /* Dropdown Menu Styles */

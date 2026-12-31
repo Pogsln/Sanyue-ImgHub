@@ -372,19 +372,19 @@
                 </div>
                 <div class="section-content">
                     <el-radio-group v-model="defaultUrlFormat" class="radio-card-group grid-2x2">
-                        <el-radio label="originUrl" class="radio-card">
+                        <el-radio value="originUrl" class="radio-card">
                             <font-awesome-icon icon="link" class="radio-icon"/>
                             <span>{{ $t('settings.rawLink') }}</span>
                         </el-radio>
-                        <el-radio label="mdUrl" class="radio-card">
+                        <el-radio value="mdUrl" class="radio-card">
                             <font-awesome-icon icon="code" class="radio-icon"/>
                             <span>Markdown</span>
                         </el-radio>
-                        <el-radio label="htmlUrl" class="radio-card">
+                        <el-radio value="htmlUrl" class="radio-card">
                             <font-awesome-icon icon="code-branch" class="radio-icon"/>
                             <span>HTML</span>
                         </el-radio>
-                        <el-radio label="bbUrl" class="radio-card">
+                        <el-radio value="bbUrl" class="radio-card">
                             <font-awesome-icon icon="quote-right" class="radio-icon"/>
                             <span>BBCode</span>
                         </el-radio>
@@ -406,7 +406,7 @@
                     <div v-for="group in linkContentGroups" :key="group.key" class="link-content-setting">
                         <span class="setting-label">{{ group.label }}</span>
                         <el-radio-group v-model="defaultUrlContents[group.key]" class="link-content-options">
-                            <el-radio v-for="content in group.contents" :key="content" :label="content">
+                            <el-radio v-for="content in group.contents" :key="content" :value="content">
                                 {{ $t(linkContentLabels[content]) }}
                             </el-radio>
                         </el-radio-group>
@@ -531,7 +531,7 @@ import FilterDropdown from '@/components/dashboard/FilterDropdown.vue';
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue';
 import { copyText } from '@/utils/copyText';
 import { fileManager } from '@/utils/fileManager';
-import { runFileOperation } from '@/utils/dashboard/fileOperations';
+import { fileOperationError, runFileOperation } from '@/utils/dashboard/fileOperations';
 import { requireOk, requestErrorMessage, showRequestError } from '@/utils/requestError';
 import fetchWithAuth from '@/utils/fetchWithAuth';
 import { validateFolderPath } from '@/utils/pathValidator';
@@ -1214,8 +1214,9 @@ methods: {
         this.syncController?.abort();
         this.operationController = controller;
         const moving = action === 'move';
-        const summaryKey = moving ? 'dashboard.moveCount' : 'dashboard.deleteCount';
-        const label = this.$t(moving ? 'dashboard.movingFiles' : 'dashboard.deletingFiles');
+        const recordsOnly = action === 'deleteRecords';
+        const summaryKey = recordsOnly ? 'dashboard.recordsRemoved' : moving ? 'dashboard.moveCount' : 'dashboard.deleteCount';
+        const label = this.$t(recordsOnly ? 'dashboard.removingRecords' : moving ? 'dashboard.movingFiles' : 'dashboard.deletingFiles');
         const task = startTask(this.$message, label, this.pageController.signal);
         const result = await runFileOperation(action, items, dist, task.progress, controller);
         this.operationController = null;
@@ -1223,12 +1224,12 @@ methods: {
             task.close();
             return;
         }
-        if (!moving && result.completed + result.missing && items.some(item => item.name === this.detailFile?.name)) {
+        if (result.changes.has(this.detailFile?.name)) {
             this.showdetailDialog = false;
         }
         const summary = result.completed ? this.$t(summaryKey, { count: result.completed }) : '';
         if (result.failed.length || result.interrupted || result.indexPending || result.cleanupPending) {
-            const report = this.fileOperationReport(action, result, summary);
+            const report = this.fileOperationReport(recordsOnly ? 'delete' : action, result, summary, task);
             const type = result.completed || result.cleanupPending ? 'warning' : 'error';
             task.finish(type, report.title, report);
         } else if (result.missing) {
@@ -1239,11 +1240,23 @@ methods: {
         } else {
             task.finish('warning', this.$t('dashboard.fileError.EMPTY'));
         }
+        if (result.changes.size) {
+            // 只移除后端已确认的项目，未处理和失败的文件保留选中状态。
+            const page = this.currentPage;
+            fileManager.applyChanges(result, this.fileListQuery());
+            this.fetchFileList({ preserveSelection: true });
+            const loaded = this.tableData.length;
+            const available = this.recursiveSearchResults ? this.Number : this.directFolderCount + this.directFileCount;
+            if (loaded < available && loaded < page * this.pageSize) {
+                if (await this.loadMoreData()) this.currentPage = Math.min(page, this.totalPages);
+            }
+            return;
+        }
         // 操作期间用户可能已选中其他文件。
         items.forEach(item => { item.selected = false; });
         await this.refreshFileList({ preserveSelection: true });
     },
-    fileOperationReport(action, result, summary) {
+    fileOperationReport(action, result, summary, task) {
         const { failed, interrupted, missing, indexPending, cleanupPending } = result;
         const notes = [];
         if (summary) notes.push(summary);
@@ -1270,7 +1283,25 @@ methods: {
         return {
             title,
             notes,
-            items: failed.map(item => ({ name: item.fileId, reason: this.fileOperationError(item.code || item.error) })),
+            items: failed.map(item => ({
+                name: item.fileId,
+                reason: fileOperationError(item.code || item.error, item.channel),
+                canForce: action === 'delete' && !!item.sourceIdentity,
+            })),
+            force: names => {
+                if (this.pageController.signal.aborted || this.operationInProgress()) return false;
+                const selected = new Set(names);
+                const records = failed.filter(item => item.sourceIdentity && selected.has(item.fileId))
+                    .map(({ fileId, sourceIdentity }) => ({ fileId, sourceIdentity }));
+                if (!records.length) return false;
+                this.performFileOperation('deleteRecords', records);
+                // 保留未勾选项的失败原因和重试入口，避免重试已提交清理的文件。
+                const remaining = failed.filter(item => !selected.has(item.fileId));
+                if (!remaining.length) return true;
+                const report = this.fileOperationReport(action, { ...result, failed: remaining }, summary, task);
+                task.finish('warning', report.title, report);
+                return false;
+            },
             viewLabel: this.$t('dashboard.viewReport'),
             closeLabel: this.$t('common.close'),
             retryLabel: retry.length ? this.$t('dashboard.retryFiles', { count: retry.length }) : '',
@@ -1279,11 +1310,6 @@ methods: {
                 return this.performFileOperation(action, retry);
             },
         };
-    },
-    fileOperationError(code) {
-        const reasons = ['CONFLICT', 'SAME_PATH', 'MISSING', 'UNSUPPORTED', 'INVALID_FILE', 'EMPTY',
-            'STORAGE', 'FILE_CHANGED', 'VERIFY_MOVE', 'BATCH_LIMIT', 'TOO_MANY_PARTS'];
-        return this.$t('dashboard.fileError.' + (reasons.includes(code) ? code : 'FAILED'));
     },
     handleFolderCopy(folderName) {
         return this.handleBatchCopy([{ name: folderName, isFolder: true }]);
@@ -1903,7 +1929,7 @@ methods: {
         }, { once: true });
         timer = setTimeout(check, delays.shift());
     },
-    // 用户主动刷新和文件操作后的刷新始终读取最新记录。
+    // 用户主动刷新时始终请求最新记录。
     async refreshFileList({ preserveSelection = false, fast = false, appendCount } = {}) {
         this.syncController?.abort();
         this.refreshController?.abort();
@@ -2136,7 +2162,7 @@ beforeUnmount() {
 :deep(.el-dialog) {
     border-radius: 12px;
     background-color: var(--dialog-bg-color);
-    box-shadow: var(--dialog-box-shadow);
+    box-shadow: none;
 }
 
 @media (max-width: 768px) {
@@ -2491,7 +2517,6 @@ beforeUnmount() {
     border-radius: 12px;
     overflow-x: auto;
     overflow-y: visible;
-    box-shadow: var(--admin-dashboard-imgcard-shadow);
     margin-top: 15px;
 }
 
@@ -2522,10 +2547,6 @@ beforeUnmount() {
     .list-header {
         display: none;
     }
-}
-
-.question-icon {
-    margin: 0 3px;
 }
 
 .breadcrumb {

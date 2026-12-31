@@ -1,20 +1,179 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/utils/fetchWithAuth', () => ({ default: vi.fn() }));
 import fetchWithAuth from '@/utils/fetchWithAuth';
-import { runFileOperation } from '@/utils/dashboard/fileOperations';
-import { createApp, nextTick } from 'vue';
+import { fileManager } from '@/utils/fileManager';
+import { fileOperationError, runFileOperation } from '@/utils/dashboard/fileOperations';
+import { requestErrorMessage } from '@/utils/requestError';
+import { createApp, nextTick, reactive } from 'vue';
 import Dashboard from '@/views/AdminDashBoard.vue';
+import CustomerConfig from '@/views/CustomerConfig.vue';
 
 let app;
 afterEach(() => {
     vi.useRealTimers();
     fetchWithAuth.mockReset();
+    fileManager.recentChanges.clear();
+    fileManager.fileListCache = null;
+    localStorage.clear();
     app?.unmount();
     app = null;
     document.body.replaceChildren();
 });
 
+describe('IP upload history', () => {
+    it('only requests one page on expansion and keeps the latest sort when requests finish out of order', async () => {
+        const vm = reactive({
+            ...CustomerConfig.data(), ...CustomerConfig.methods,
+            $t: key => key, $message: { error: vi.fn() },
+        });
+        const ip = '2001:db8::1';
+        fetchWithAuth.mockResolvedValueOnce(Response.json([{ ip, count: 10000 }]))
+            .mockResolvedValueOnce(new Response(ip));
+        await vm.loadMoreData();
+        await vm.loadMoreData();
+        expect(fetchWithAuth).toHaveBeenCalledTimes(2);
+        const [row] = vm.dealedData;
+        expect(row.enable).toBe(false);
+
+        fetchWithAuth.mockResolvedValueOnce(Response.json({ data: [{ id: 'latest' }], total: 10000 }));
+        await vm.handleExpandChange(row, [row]);
+        expect(row.fileRequest).toBeNull();
+        await vm.handleExpandChange(row, []);
+        await vm.handleExpandChange(row, [row]);
+        expect(fetchWithAuth).toHaveBeenCalledTimes(3);
+        expect(fetchWithAuth.mock.calls[2][0]).toContain('files?ip=2001%3Adb8%3A%3A1&start=0&count=20&order=desc');
+
+        const previous = Promise.withResolvers();
+        fetchWithAuth.mockReturnValueOnce(previous.promise)
+            .mockResolvedValueOnce(Response.json({ data: [{ id: 'oldest' }], total: 10001 }));
+        const pending = vm.loadFiles(row, 2);
+        await vm.loadFiles(row, 1, 'ascending');
+        expect(fetchWithAuth.mock.calls[3][0]).toContain('start=20&count=20&order=desc');
+        expect(fetchWithAuth.mock.calls[3][1].signal.aborted).toBe(true);
+        expect(fetchWithAuth.mock.calls[4][0]).toContain('start=0&count=20&order=asc');
+        previous.resolve(Response.json({ data: [{ id: 'stale' }], total: 10000 }));
+        await pending;
+        expect(row.count).toBe(10001);
+        expect(row.files).toEqual({ data: [{ id: 'oldest' }], page: 1, order: 'ascending' });
+
+        fetchWithAuth.mockResolvedValueOnce(new Response('', { status: 503 }));
+        await vm.loadFiles(row, 1, 'descending');
+        expect(vm.$message.error).toHaveBeenCalledTimes(1);
+        expect(row.fileOrder).toBe('ascending');
+        expect(row.files.data[0].id).toBe('oldest');
+        expect(row.fileRequest).toBeNull();
+    });
+});
+
 describe('dashboard folder and batch operations', () => {
+    it('distinguishes storage throttling, database quotas and site rate limits', async () => {
+        expect(fileOperationError('STORAGE_RATE_LIMIT', 'HuggingFace')).toContain('Hugging Face');
+        expect(fileOperationError('DATABASE_RATE_LIMIT')).toContain('数据库');
+        expect(fileOperationError('D1_WRITE_LIMIT')).toContain('D1');
+        fetchWithAuth.mockResolvedValueOnce(Response.json({ code: 'D1_READ_LIMIT' }, { status: 503 }));
+        const result = await runFileOperation('delete', [{ name: 'folder', isFolder: true }], null, vi.fn());
+        expect(requestErrorMessage(result.interrupted)).toContain('D1');
+        const response = new Response('', { status: 429, headers: { 'cf-ray': 'test', 'Content-Type': 'text/html' } });
+        expect(requestErrorMessage({ response })).toContain('Cloudflare');
+    });
+
+    it('removes only confirmed deletions before a stale refresh and accepts a new upload at the same path', async () => {
+        const vm = {
+            ...Dashboard.methods, pageController: new AbortController(),
+            $t: key => key, $message: vi.fn(() => ({ close: vi.fn() })),
+            tableData: [], currentPath: '', currentPage: 1, totalPages: 1, pageSize: 15,
+        };
+        const list = {
+            files: ['ok', 'gone', 'failed'].map(name => ({ name, metadata: { TimeStamp: 1 } })),
+            directories: ['ok'], totalCount: 4, directFileCount: 3, directFolderCount: 1, isIndexedResponse: true,
+        };
+        fetchWithAuth.mockResolvedValueOnce(Response.json(list));
+        await vm.refreshFileList();
+        const files = vm.tableData.slice(1);
+        files.forEach(file => { file.selected = true; });
+        const failed = { fileId: 'failed', success: false, retryable: true };
+        fetchWithAuth.mockResolvedValueOnce(Response.json({
+            failed: [failed], details: [
+                { fileId: 'ok', success: true }, { fileId: 'gone', success: true, existed: false }, failed,
+            ],
+        }));
+        await vm.performFileOperation('delete', files);
+        expect(fetchWithAuth).toHaveBeenCalledTimes(2);
+        expect(vm.tableData.map(item => [item.name, item.selected])).toEqual([['ok', false], ['failed', true]]);
+        expect(vm.Number).toBe(2);
+        expect(vm.directFileCount).toBe(1);
+        expect(JSON.parse(localStorage.getItem(fileManager.FILE_LIST_PATH)).files.map(f => f.name)).toEqual(['failed']);
+        fetchWithAuth.mockResolvedValueOnce(Response.json(list));
+        await vm.refreshFileList();
+        expect(vm.tableData.map(item => item.name)).toEqual(['ok', 'failed']);
+        list.files[0].metadata.TimeStamp = 2;
+        fetchWithAuth.mockResolvedValueOnce(Response.json(list));
+        await vm.loadMoreData();
+        expect(fetchWithAuth.mock.calls.at(-1)[0]).toContain('start=0');
+        expect(vm.tableData.map(item => item.name)).toEqual(['ok', 'ok', 'failed']);
+    });
+
+    it('keeps partially deleted folders and drops only fully confirmed folders', async () => {
+        const failed = { fileId: 'b/2', success: false };
+        fetchWithAuth.mockResolvedValueOnce(Response.json({
+            success: true, failed: [], details: [{ fileId: 'a/1', success: true }],
+        })).mockResolvedValueOnce(Response.json({
+            failed: [failed], details: [{ fileId: 'b/1', success: true }, failed],
+        }));
+        const result = await runFileOperation('delete', ['a', 'b'].map(name => ({ name, isFolder: true })), undefined, vi.fn());
+        const page = { files: [], directories: ['a', 'b'], totalCount: 3, directFileCount: 0, indexLastUpdated: 100 };
+        fileManager.updateFileListCache(page);
+        fileManager.applyChanges(result, {});
+        expect(fileManager.getLocalFileList().directories).toEqual(['b']);
+        expect(fileManager.getLocalFileList().totalCount).toBe(1);
+        expect([...result.changes.keys()]).toEqual(['a/1', 'b/1']);
+    });
+
+    it('deducts only matching files from a filtered folder view, including a stale reload', async () => {
+        const query = { filters: { fileType: ['image'] } };
+        const page = {
+            files: [{ name: 'one.png' }], directories: ['a', 'b'], directoryCounts: { a: 1, b: 4 },
+            totalCount: 6, directFileCount: 1, indexLastUpdated: 100, isIndexedResponse: true,
+        };
+        fetchWithAuth.mockResolvedValueOnce(Response.json(page));
+        await fileManager.refreshFileList(query);
+        expect(fetchWithAuth.mock.calls[0][0]).toContain('directoryCounts=true');
+        const details = Array.from({ length: 10 }, (_, i) => ({ fileId: 'a/' + i, success: true }));
+        fetchWithAuth.mockResolvedValueOnce(Response.json({ success: true, failed: [], details }));
+        const result = await runFileOperation('delete', [{ name: 'a', isFolder: true }], undefined, vi.fn());
+        fileManager.applyChanges(result, query);
+        expect(fileManager.getLocalFileList()).toMatchObject({ directories: ['b'], totalCount: 5 });
+        fetchWithAuth.mockResolvedValueOnce(Response.json(page));
+        await fileManager.refreshFileList(query);
+        expect(fileManager.getLocalFileList()).toMatchObject({ directories: ['b'], totalCount: 5 });
+    });
+
+    it('moves a selected file immediately and reconciles both folder and expanded views', async () => {
+        const vm = {
+            ...Dashboard.methods, pageController: new AbortController(),
+            $t: key => key, $message: Object.assign(vi.fn(), { success: vi.fn() }),
+            tableData: [], currentPath: '', currentPage: 1, totalPages: 1, pageSize: 15,
+        };
+        const page = {
+            files: [{ name: 'a.png', metadata: { TimeStamp: 1 } }], directories: [],
+            totalCount: 1, directFileCount: 1, directFolderCount: 0, isIndexedResponse: true,
+        };
+        fetchWithAuth.mockResolvedValueOnce(Response.json(page));
+        await vm.refreshFileList();
+        const moved = { fileId: 'a.png', newFileId: 'new/a.png', success: true };
+        fetchWithAuth.mockResolvedValueOnce(Response.json({ success: true, failed: [], details: [moved] }));
+        await vm.performFileOperation('move', vm.tableData, 'new');
+        expect(fetchWithAuth).toHaveBeenCalledTimes(2);
+        expect(vm.tableData.map(item => item.name)).toEqual(['new']);
+        expect(vm.Number).toBe(1);
+        fetchWithAuth.mockResolvedValueOnce(Response.json(page));
+        await vm.refreshFileList();
+        expect(vm.tableData.map(item => item.name)).toEqual(['new']);
+        fetchWithAuth.mockResolvedValueOnce(Response.json(page));
+        const expanded = await fileManager.requestPage({ recursive: true, search: 'a.png' });
+        expect(expanded.files).toEqual([{ name: 'new/a.png', metadata: { TimeStamp: 1, Directory: 'new/' } }]);
+    });
+
     it('keeps one sync toast and preserves selection until the fresh page arrives', async () => {
         vi.useFakeTimers();
         const handle = { close: vi.fn() };
@@ -76,14 +235,15 @@ describe('dashboard folder and batch operations', () => {
             pageController: new AbortController(),
             $t: key => key, $message: Object.assign(vi.fn(() => toast), { success: vi.fn() }),
             refreshFileList: vi.fn(async () => true),
-            filteredTableData: [], currentPage: 1, pageSize: 20,
+            filteredTableData: [], tableData: [], currentPage: 1, totalPages: 1, pageSize: 20,
         };
         const failed = { fileId: 'a/sub/2.png', newFileId: 'to/a/sub/2.png', success: false, retryable: true };
         fetchWithAuth.mockResolvedValueOnce(Response.json({
-            success: false, hasMore: true, nextCursor: 'next', failed: [], details: [{ fileId: 'a/1.png', success: true }],
+            success: false, hasMore: true, nextCursor: 'next', failed: [], details: [{ fileId: 'a/1.png', newFileId: 'to/a/1.png', success: true }],
         })).mockResolvedValueOnce(Response.json({
             success: false, failed: [failed.fileId], details: [failed],
         }));
+        fileManager.updateFileListCache({ files: [], directories: ['a'], directFileCount: 0, totalCount: 2 });
         await vm.performFileOperation('move', [{ name: 'a', isFolder: true }, { name: 'a/1.png' }], 'to');
         expect(fetchWithAuth).toHaveBeenCalledTimes(2);
         expect(JSON.parse(fetchWithAuth.mock.calls[1][1].body)).toMatchObject({ folder: 'a', cursor: 'next' });
@@ -91,13 +251,41 @@ describe('dashboard folder and batch operations', () => {
         const { report } = vm.$message.mock.calls[0][0].message().props.state;
         expect(report.notes).toEqual(['dashboard.moveCount']);
         expect(report.retryLabel).toBe('dashboard.retryFiles');
-        expect(vm.refreshFileList).toHaveBeenCalledTimes(1);
+        expect(vm.refreshFileList).not.toHaveBeenCalled();
+        expect(vm.tableData.map(item => item.name)).toEqual(['a', 'to']);
+        expect(vm.Number).toBe(2);
         fetchWithAuth.mockResolvedValueOnce(Response.json({
             success: true, failed: [], details: [{ ...failed, success: true }],
         }));
         await report.retry();
         expect(JSON.parse(fetchWithAuth.mock.calls[2][1].body)).toMatchObject({ fileIds: [failed.fileId], dist: 'to/a/sub/' });
         expect(vm.$message.success).toHaveBeenCalledOnce();
+    });
+
+    it('only sends selected failed record identities and never replays a folder delete', async () => {
+        const failed = [
+            { fileId: 'a/1', code: 'STORAGE_UNCONFIRMED', sourceIdentity: 'first', retryable: true },
+            { fileId: 'a/2', code: 'STORAGE_CONFIG', sourceIdentity: 'second', retryable: true },
+            { fileId: 'a/3', code: 'FILE_CHANGED' },
+        ];
+        const task = { finish: vi.fn() };
+        const vm = {
+            ...Dashboard.methods, pageController: new AbortController(), $t: key => key,
+            performFileOperation: vi.fn(),
+        };
+        const report = vm.fileOperationReport('delete', { failed }, '', task);
+        expect(report.items.map(item => item.canForce)).toEqual([true, true, false]);
+        expect(report.force(['a/2'])).toBe(false);
+        expect(task.finish.mock.calls[0][2].items.map(item => item.name)).toEqual(['a/1', 'a/3']);
+        const [action, items] = vm.performFileOperation.mock.calls[0];
+        fetchWithAuth.mockResolvedValueOnce(Response.json({
+            success: true, failed: [], details: [{ fileId: 'a/2', success: true, existed: true }],
+        }));
+        const result = await runFileOperation(action, items, undefined, vi.fn());
+        expect(result.completed).toBe(1);
+        const [url, request] = fetchWithAuth.mock.calls[0];
+        expect(url).toBe('/api/manage/delete/batch');
+        expect(JSON.parse(request.body)).toEqual({ force: true, records: [{ fileId: 'a/2', sourceIdentity: 'second' }] });
     });
 
     it('keeps a pending report separate from a new task and clears both on navigation', async () => {

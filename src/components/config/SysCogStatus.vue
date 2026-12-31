@@ -18,7 +18,7 @@
         <h1 class="status-hero-title">{{ greetingTitle }}</h1>
         <p class="status-hero-summary" aria-live="polite">
           {{ systemStatusSummary }}
-          <el-button v-if="systemHealthState === 'attention'" link type="primary" :loading="refreshing" @click="fetchIndexInfo">
+          <el-button v-if="statisticsUnavailable" link type="primary" :loading="refreshing" @click="fetchIndexInfo">
             {{ $t('common.retry') }}
           </el-button>
         </p>
@@ -37,18 +37,22 @@
 
     <!-- 顶部概览卡片 -->
     <div class="overview-cards">
-      <div class="overview-card total-files" data-setting="sysStatus.totalFiles" :aria-busy="refreshing" @click="!refreshing && fetchIndexInfo()">
+      <div class="overview-card total-files" :class="{ 'is-clickable': canRefreshStats }"
+        data-setting="sysStatus.totalFiles" :aria-busy="refreshing" @click="canRefreshStats && fetchIndexInfo()">
         <div class="card-icon">
           <font-awesome-icon v-if="refreshing" icon="spinner" spin />
           <font-awesome-icon v-else icon="database" />
         </div>
         <div class="card-content">
-          <div class="card-title">{{ $t('sysStatus.totalFiles') }}</div>
+          <div class="card-title">
+            {{ $t('sysStatus.totalFiles') }}
+            <DatabaseStatus v-if="indexInfo.database" :model-value="indexInfo.database" @update:model-value="updateDatabaseStatus" />
+          </div>
           <div class="card-value">
             <span v-if="loading" class="settings-skeleton stat-placeholder" aria-hidden="true"></span>
             <template v-else>{{ formattedFileCount }}</template>
           </div>
-          <div class="card-subtitle">{{ $t('sysStatus.clickToRefresh') }}</div>
+          <div class="card-subtitle">{{ statisticsBlocked ? '' : $t('sysStatus.clickToRefresh') }}</div>
         </div>
       </div>
 
@@ -71,12 +75,15 @@
         </div>
       </div>
 
-      <div class="overview-card system-version" data-setting="sysStatus.systemVersion" @click="openReleases">
+      <div class="overview-card system-version is-clickable" data-setting="sysStatus.systemVersion" @click="openReleases">
         <div class="card-icon">
           <font-awesome-icon icon="code-branch" />
         </div>
         <div class="card-content">
-          <div class="card-title">{{ $t('sysStatus.systemVersion') }}</div>
+          <div class="card-title">
+            {{ $t('sysStatus.systemVersion') }}
+            <span v-if="platformName" class="platform-tag">{{ platformName }}</span>
+          </div>
           <div class="card-value">v{{ version }}</div>
           <div class="card-subtitle">{{ $t('sysStatus.clickToViewChangelog') }}</div>
         </div>
@@ -92,7 +99,7 @@
             <font-awesome-icon icon="chart-line" />
             <span>{{ $t('sysStatus.uploadTrend') }}</span>
             <el-button
-              class="trend-calendar-btn" :disabled="refreshing"
+              class="trend-calendar-btn" :disabled="loading || refreshing || trendRefreshing || statisticsBlocked"
               circle
               :aria-label="$t('sysStatus.selectDateRange')"
               @click="openTrendDateDialog"
@@ -284,6 +291,7 @@
             <div class="error-actions">
               <el-button 
                 v-if="processingError.retry"
+                :disabled="!maintenanceReady"
                 type="primary" 
                 size="small"
                 @click="retryOperation"
@@ -307,7 +315,7 @@
               <el-button data-setting="sysStatus.rebuildIndex"
                 type="primary" 
                 :loading="rebuilding"
-                :disabled="isProcessing || dupScanLoading || dupScanDeletingId !== null"
+                :disabled="maintenanceDisabled"
                 @click="rebuildIndex"
                 class="action-btn rebuild-btn"
               >
@@ -320,7 +328,7 @@
               <el-button data-setting="sysStatus.backupData"
                 type="success" 
                 :loading="backing"
-                :disabled="isProcessing || dupScanLoading || dupScanDeletingId !== null"
+                :disabled="maintenanceDisabled"
                 @click="backupData"
                 class="action-btn backup-btn"
               >
@@ -341,7 +349,7 @@
                 <el-button data-setting="sysStatus.restoreData"
                   type="warning" 
                   :loading="restoring"
-                  :disabled="isProcessing || dupScanLoading || dupScanDeletingId !== null"
+                  :disabled="maintenanceDisabled"
                   @click="selectRestoreFile"
                   class="action-btn restore-btn"
                 >
@@ -356,7 +364,7 @@
                 <el-button data-setting="sysStatus.dupScan"
                   type="primary"
                   :loading="dupScanLoading"
-                  :disabled="isProcessing || !dupScanSupported || dupScanDeletingId !== null"
+                  :disabled="maintenanceDisabled || !dupScanSupported"
                   @click="scanDuplicates"
                   class="action-btn dedup-scan-btn"
                 >
@@ -504,7 +512,7 @@
                   type="danger"
                   size="small"
                   :loading="dupScanDeletingId === scope.row.id"
-                  :disabled="dupScanDeletingId !== null || dupScanLoading || isProcessing"
+                  :disabled="maintenanceDisabled"
                   @click="deleteDuplicateFile(group, scope.row)"
                 >{{ $t('dashboard.delete') }}</el-button>
               </template>
@@ -520,6 +528,7 @@
 import { requireOk, showRequestError } from '@/utils/requestError';
 import fetchWithAuth from '@/utils/fetchWithAuth'
 import { fileManager } from '@/utils/fileManager'
+import { fileOperationError } from '@/utils/dashboard/fileOperations'
 import packageInfo from '../../../package.json'
 import { Doughnut, Line } from 'vue-chartjs'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Filler } from 'chart.js'
@@ -527,11 +536,13 @@ import IndexRebuilder from '@/utils/indexRebuilder'
 import BackupGenerator from '@/utils/backupGenerator'
 import RestoreProcessor from '@/utils/restoreProcessor'
 import DateRangeCalendar from '@/components/DateRangeCalendar.vue'
+import DatabaseStatus from './DatabaseStatus.vue'
 import { isImageFile, isVideoFile } from '@/utils/mimeTypes'
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Filler)
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const PLATFORM_NAMES = { pages: 'Pages', worker: 'Workers', edgeone: 'EdgeOne', node: 'Node.js' }
 
 function padDatePart(value) {
   return String(value).padStart(2, '0')
@@ -553,12 +564,14 @@ export default {
   components: {
     Doughnut,
     Line,
-    DateRangeCalendar
+    DateRangeCalendar,
+    DatabaseStatus
   },
   data() {
     return {
       loading: true,
       refreshing: false,
+      trendRefreshing: false,
       rebuilding: false,
       dupScanLoading: false,
       dupScanSupported: true,
@@ -569,6 +582,7 @@ export default {
       restoring: false,
       indexInfo: {},
       indexInfoError: false,
+      statisticsBlocked: false,
       currentTime: new Date(),
       clockTimer: null,
       clockVisible: false,
@@ -612,6 +626,18 @@ export default {
     }
   },
   computed: {
+    platformName() {
+      return PLATFORM_NAMES[this.$store.getters.userConfig?.serverRuntime]
+    },
+    canRefreshStats() {
+      return !this.refreshing && !this.statisticsBlocked
+    },
+    maintenanceReady() {
+      return !this.loading && !this.statisticsBlocked
+    },
+    maintenanceDisabled() {
+      return !this.maintenanceReady || this.isProcessing || this.dupScanLoading || this.dupScanDeletingId !== null
+    },
     supportsIndexRebuild() {
       return this.indexInfo.databaseType
         ? this.indexInfo.databaseType === 'kv'
@@ -623,18 +649,27 @@ export default {
     formattedFileCount() {
       return this.indexInfo.totalFiles?.toLocaleString(this.currentLocale) ?? '—'
     },
+    statisticsUnavailable() {
+      return !this.statisticsBlocked && (this.indexInfoError || this.indexInfo.partial)
+    },
+    databaseUpgradeFailed() {
+      return this.indexInfo.database?.status === 'failed'
+    },
     emptyChartMessage() {
-      return this.systemHealthState === 'attention' ? this.$t('sysStatus.fetchIndexFailed') : this.$t('sysStatus.noData')
+      if (this.statisticsBlocked) return this.systemHealthLabel
+      return this.statisticsUnavailable ? this.$t('sysStatus.fetchIndexFailed') : this.$t('sysStatus.noData')
     },
     uploadChannelCount() {
       return Object.keys(this.indexInfo.channelStats || {}).length
     },
     systemHealthState() {
-      if (this.indexInfoError || this.indexInfo.partial) return 'attention'
-      if (this.loading) return 'checking'
+      if (this.statisticsUnavailable || this.databaseUpgradeFailed) return 'attention'
+      if (this.loading || this.statisticsBlocked) return 'checking'
       return 'healthy'
     },
     systemHealthLabel() {
+      if (this.databaseUpgradeFailed && !this.statisticsUnavailable) return this.$t('sysStatus.database.failed')
+      if (this.statisticsBlocked) return this.$t('sysStatus.database.' + this.indexInfo.database.status)
       return this.$t(`sysStatus.health${this.systemHealthState.charAt(0).toUpperCase()}${this.systemHealthState.slice(1)}`)
     },
     greetingTitle() {
@@ -647,9 +682,13 @@ export default {
       return this.$t('sysStatus.greetingLateNight')
     },
     systemStatusSummary() {
+      if (this.statisticsBlocked) {
+        return this.$t(this.databaseUpgradeFailed ? 'sysStatus.database.summaryFailed' : 'sysStatus.database.summaryWaiting')
+      }
       if (this.indexInfoError) return this.$t('sysStatus.summaryUnavailable')
       if (this.loading) return this.$t('sysStatus.summaryChecking')
       if (this.indexInfo.partial) return this.$t('sysStatus.summaryPartial', { files: this.formattedFileCount })
+      if (this.databaseUpgradeFailed) return this.$t('sysStatus.database.summaryFailed')
       if (this.indexInfo.totalFiles === 0) return this.$t('sysStatus.summaryEmpty')
       if (this.uploadChannelCount === 0) {
         return this.$t('sysStatus.summaryIndexed', {
@@ -935,15 +974,21 @@ export default {
       return phaseMap[this.processingPhase] || this.processingPhase
     }
   },
+  watch: {
+    // 阻塞升级期间探测接口会返回 503，恢复后再判断当前部署是否支持查重。
+    maintenanceReady(ready) {
+      if (ready) this.checkScanCapability()
+    }
+  },
   mounted() {
     this.fetchIndexInfo()
-    this.checkScanCapability()
     this.prepareClockFont()
     this.clockTimer = window.setInterval(() => {
       this.currentTime = new Date()
     }, 1000)
   },
   beforeUnmount() {
+    this.dupScanReport = null
     this.indexRequest?.abort()
     if (this.processingPhase !== 'finalizing') this.currentRebuilder?.abort()
     this.cancelClockFontWait?.()
@@ -1018,15 +1063,34 @@ export default {
           }
         )
         // 使用 JSON 传递原始 ID，避免路径中的逗号、百分号等字符被路由重新解释。
-        const response = await fetchWithAuth('/api/manage/delete/batch', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fileIds: [file.id] })
-        })
-        const body = await requireOk(response).json()
+        const submit = async payload => {
+          const response = await fetchWithAuth('/api/manage/delete/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          })
+          return requireOk(response).json()
+        }
+        if (this.dupScanReport !== report) return
+        let body = await submit({ fileIds: [file.id] })
+        const failed = body.details?.find(item => item.fileId === file.id && !item.success)
+        if (failed?.sourceIdentity && this.dupScanReport === report) {
+          await this.$confirm(
+            [file.id, fileOperationError(failed.code), this.$t('dashboard.forceDeleteWarning')].join('\n'),
+            this.$t('dashboard.forceDelete'),
+            {
+              confirmButtonText: this.$t('dashboard.removeRecords', { count: 1 }),
+              cancelButtonText: this.$t('common.cancel'),
+              type: 'warning'
+            }
+          )
+          if (this.dupScanReport !== report) return
+          body = await submit({ force: true, records: [{ fileId: file.id, sourceIdentity: failed.sourceIdentity }] })
+        }
         if (body.success !== true || !Array.isArray(body.deleted)
           || !body.deleted.includes(file.id) || !Array.isArray(body.failed) || body.failed.length) {
-          throw new Error(body.error || body.failed?.[0]?.error || this.$t('dashboard.deleteFailed'))
+          const failure = body.details?.find(item => !item.success)
+          throw new Error(failure?.code ? fileOperationError(failure.code) : body.error || this.$t('dashboard.deleteFailed'))
         }
 
         const remaining = [group.keep, ...group.duplicates].filter(item => item.id !== file.id)
@@ -1040,8 +1104,9 @@ export default {
         }
         report.redundantCopies = report.duplicateGroups.reduce((count, item) => count + item.duplicates.length, 0)
         fileManager.removeFile(file.id)
-        this.$message.success(this.$t(body.missing?.includes(file.id)
-          ? 'sysStatus.dupScanFileMissing' : 'dashboard.deleteSuccess'))
+        const message = body.missing?.includes(file.id) ? 'sysStatus.dupScanFileMissing'
+          : failed?.sourceIdentity ? 'dashboard.recordsRemoved' : 'dashboard.deleteSuccess'
+        this.$message.success(this.$t(message, { count: 1 }))
         await this.fetchIndexInfo({ afterDeletion: true })
       } catch (error) {
         if (error !== 'cancel' && error !== 'close') {
@@ -1149,7 +1214,8 @@ export default {
       }
 
       this.trendDatePickerVisible = false
-      this.fetchIndexInfo()
+      // 概览尚不可用时仍需完整刷新，避免只更新图表后误报系统状态正常。
+      return this.fetchIndexInfo({ trendOnly: Boolean(this.indexInfo.uploadTrend) && !this.indexInfoError })
     },
     // 获取趋势查询参数
     getTrendDateRangeParams() {
@@ -1161,12 +1227,22 @@ export default {
         endDate: this.trendDateRange[1]
       }
     },
-    async fetchIndexInfo({ afterDeletion = false } = {}) {
+    updateDatabaseStatus(database) {
+      this.indexInfo.database = database
+      // 阻塞阶段结束后补读一次统计，无需等待后续后台任务。
+      if (this.statisticsBlocked && (database.status === 'ready' || database.mode === 'background')) {
+        this.statisticsBlocked = false
+        return this.fetchIndexInfo()
+      }
+    },
+    async fetchIndexInfo({ afterDeletion = false, trendOnly = false } = {}) {
+      const database = this.indexInfo?.database
       // 切换日期或重建索引时，保留当前图表，取消上一次请求，避免旧数据覆盖新选择。
       const request = new AbortController()
       this.indexRequest?.abort()
       this.indexRequest = request
-      this.refreshing = !this.loading
+      this.refreshing = !this.loading && !trendOnly
+      this.trendRefreshing = trendOnly
       try {
         const { startDate, endDate } = this.getTrendDateRangeParams()
         const params = new URLSearchParams({
@@ -1177,20 +1253,49 @@ export default {
           trendStartDate: startDate,
           trendEndDate: endDate
         })
+        if (trendOnly) params.set('trendOnly', 'true')
         const response = await fetchWithAuth(`/api/manage/list?${params.toString()}`, {
           signal: request.signal
         })
-        
+        // 统计不可用时，接口仍可返回数据库状态，保留迁移详情和重试入口。
+        if (response.status === 503) {
+          const info = await response.json().catch(() => null)
+          if (request.signal.aborted) return
+          if (info?.error === 'DATABASE_UPGRADING' && info.database) {
+            this.statisticsBlocked = true
+            this.indexInfoError = false
+            // 若轮询已拿到更新的状态，按最新结果决定是否立即补读。
+            this.updateDatabaseStatus(database === this.indexInfo.database ? info.database : this.indexInfo.database)
+            return
+          }
+          if (!trendOnly && info?.database && database === this.indexInfo?.database) {
+            this.indexInfo.database = info.database
+          }
+        }
         const data = await requireOk(response).json()
         if (request.signal.aborted) return
+        if (trendOnly) {
+          if (!data?.uploadTrend) throw new Error('Invalid upload trend')
+          this.indexInfo.uploadTrend = data.uploadTrend
+          return
+        }
         if (data?.success === false || !Number.isSafeInteger(data?.totalFiles) || data.totalFiles < 0) {
           throw new Error('Invalid index information')
         }
+        // 刷新统计期间可能已重试迁移或收到新的进度，避免旧结果覆盖最新状态。
+        if (database !== this.indexInfo?.database) data.database = this.indexInfo.database
         this.indexInfo = data
+        this.statisticsBlocked = false
         this.indexInfoError = false
       } catch (error) {
         if (request.signal.aborted) return
-        this.indexInfoError = true
+        if (trendOnly) {
+          const previous = this.indexInfo.uploadTrend.range
+          if (previous) this.trendDateRange = [previous.startDate, previous.endDate]
+        } else {
+          this.statisticsBlocked = false
+          this.indexInfoError = true
+        }
         if (afterDeletion && error.code !== 'AUTH_FAILED') {
           this.$message.warning(this.$t('sysStatus.dupScanStatsRefreshFailed'))
         } else {
@@ -1200,6 +1305,7 @@ export default {
         if (!request.signal.aborted) {
           this.loading = false
           this.refreshing = false
+          this.trendRefreshing = false
         }
       }
     },
@@ -1750,26 +1856,21 @@ export default {
   align-items: center;
   box-shadow: var(--glass-shadow);
   border: 1px solid var(--glass-border);
+}
+
+.overview-card.is-clickable {
   cursor: pointer;
-  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
-  will-change: transform;
 }
 
-.overview-card:hover,
-.overview-card:focus-within {
-  transform: translateY(-5px);
-  box-shadow: 0 12px 28px color-mix(in srgb, var(--el-text-color-primary) 16%, transparent);
-  border-color: color-mix(in srgb, var(--primary-color) 35%, var(--glass-border));
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .overview-card {
-    transition: box-shadow 0.25s ease, border-color 0.25s ease;
+@media (hover: hover) and (pointer: fine) {
+  .overview-card.is-clickable:hover {
+    border-color: var(--glass-border-hover);
   }
+}
 
-  .overview-card:hover,
-  .overview-card:focus-within {
-    transform: none;
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .overview-card.is-clickable {
+    transition: border-color 0.2s ease;
   }
 }
 
@@ -1795,6 +1896,35 @@ export default {
   color: var(--el-text-color-regular);
   margin-bottom: 8px;
   font-weight: 500;
+}
+
+.total-files,
+.system-version {
+  position: relative;
+  container-type: inline-size;
+}
+
+.platform-tag,
+:deep(.database-tag) {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  color: var(--el-text-color-regular);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* 窄卡片为右上角标识留出空间，避免与较长的英文标题重叠。 */
+@container (max-width: 320px) {
+  .total-files .card-content,
+  .system-version .card-content {
+    padding-block: 16px;
+  }
 }
 
 .card-value {
@@ -1859,10 +1989,6 @@ export default {
   padding: 24px;
   box-shadow: var(--glass-shadow);
   border: 1px solid var(--glass-border);
-}
-
-.chart-card:hover {
-  box-shadow: var(--glass-shadow);
 }
 
 .chart-card,
@@ -1988,57 +2114,6 @@ html.dark .trend-calendar-btn:hover {
 
 .trend-empty-state {
   height: 320px;
-}
-
-.empty-state .fa-icon {
-  font-size: 32px;
-  margin-bottom: 10px;
-}
-
-.stats-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.stats-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.stats-label {
-  min-width: 80px;
-  font-size: 13px;
-  color: #666;
-  font-weight: 500;
-}
-
-.stats-bar {
-  flex: 1;
-  height: 8px;
-  background: #f0f0f0;
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.stats-fill {
-  height: 100%;
-  background: var(--primary-color);
-  border-radius: 4px;
-  transition: width 0.6s ease;
-}
-
-.type-fill {
-  background: #16A34A;
-}
-
-.stats-value {
-  min-width: 50px;
-  text-align: right;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--admin-container-color);
 }
 
 /* 饼状图样式 */
@@ -2197,10 +2272,6 @@ html.dark .legend-item:hover {
   border: 1px solid var(--glass-border);
 }
 
-.action-card:hover {
-  box-shadow: var(--glass-shadow);
-}
-
 .overview-card,
 .chart-card,
 .action-card {
@@ -2328,11 +2399,6 @@ html.dark .legend-item:hover {
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.4;
-}
-
-.action-btn .fa-icon {
-  margin-right: 8px;
-  font-size: 14px;
 }
 
 /* 索引重建和重复扫描共用蓝色维护按钮样式。 */
@@ -2515,14 +2581,6 @@ html.dark .legend-item:hover {
   z-index: 2;
 }
 
-.file-card-header .fa-icon {
-  color: #60A5FA;
-}
-
-.file-card-header.warning .fa-icon {
-  color: #F59E0B;
-}
-
 /* 底部文件信息 - 浮层在底部 */
 .info-card-footer {
   position: absolute;
@@ -2684,17 +2742,6 @@ html.dark .legend-item:hover {
 
 }
 
-/* 加载动画 */
-.stats-fill {
-  animation: fillAnimation 1s ease-out;
-}
-
-@keyframes fillAnimation {
-  from {
-    width: 0;
-  }
-}
-
 /* 进度显示样式 */
 .progress-container {
   width: 100%;
@@ -2753,12 +2800,6 @@ html.dark .legend-item:hover {
   color: #666;
 }
 
-.progress-count .fa-icon,
-.progress-time .fa-icon {
-  color: var(--primary-color-accent);
-  font-size: 12px;
-}
-
 .progress-message {
   font-size: 13px;
   color: #888;
@@ -2781,10 +2822,6 @@ html.dark .legend-item:hover {
   background: rgba(239, 68, 68, 0.2);
   border-color: rgba(239, 68, 68, 0.5);
   box-shadow: none;
-}
-
-.cancel-btn .fa-icon {
-  margin-right: 8px;
 }
 
 /* 错误显示样式 */
@@ -2862,10 +2899,6 @@ html.dark .legend-item:hover {
   background: rgba(255, 255, 255, 0.15);
   border-color: var(--glass-border-hover);
   box-shadow: none;
-}
-
-.error-actions .fa-icon {
-  margin-right: 8px;
 }
 
 /* 暗色模式适配 */

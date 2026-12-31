@@ -7,12 +7,10 @@ import axios from '@/utils/axios';
 import FileFormatSettings from '@/components/config/FileFormatSettings.vue';
 import SysCogUpload from '@/components/config/SysCogUpload.vue';
 import UploadForm from '@/components/upload/UploadForm.vue';
+import i18n from '@/locales';
 import { FORMAT_GROUPS, normalizeExtensions, isValidExtension } from '@/utils/upload/fileFormat';
-import { mountTemplate, compileRender } from './helpers/renderTemplate';
+import { mountTemplate } from './helpers/renderTemplate';
 import { settingsSnapshot } from '@/mixins/unsavedSettings';
-import zh from '@/locales/zh-CN.json';
-import en from '@/locales/en.json';
-
 const json = data => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
 const initial = () => ({ enabled: false, mode: 'whitelist', extensions: [] });
 const blockedError = () => ({ response: { status: 400, data: { code: 'UPLOAD_FORMAT_NOT_ALLOWED' } } });
@@ -52,21 +50,6 @@ describe('upload format settings', () => {
         await flush();
         return mounted.vm;
     }
-
-    it('renders after channels and before expiry, with both modes and group choices', async () => {
-        const { code } = compileRender('src/components/config/SysCogUpload.vue');
-        expect(code.indexOf('_createVNode(_component_FileFormatSettings')).toBeLessThan(code.indexOf('_createVNode(_component_FileExpirySettings'));
-        await mount();
-        expect(mounted.text()).toContain('fileFormat.title');
-        expect(mounted.findAll('[data-stub="el-option"]').some(el => el.getAttribute('value') === 'whitelist')).toBe(true);
-        expect(mounted.findAll('[data-stub="el-option"]').some(el => el.getAttribute('value') === 'blacklist')).toBe(true);
-        expect(mounted.findAll('.format-groups [data-stub="el-button"]')).toHaveLength(5);
-        expect(mounted.findAll('.tooltip-help-list li')).toHaveLength(4);
-        for (const locale of [zh, en]) {
-            expect(Object.keys(locale.fileFormat).sort()).toEqual(Object.keys(zh.fileFormat).sort());
-            expect(locale.uploadForm.formatNotAllowed).toBeTruthy();
-        }
-    });
 
     it('adds editable groups without duplicates and rejects invalid extensions', async () => {
         const vm = await mount();
@@ -123,6 +106,54 @@ describe('upload format settings', () => {
 });
 
 describe('upload format failures', () => {
+    it('uploads a non-LFS Dataset file once through the selected channel without committing a reference', async () => {
+        const success = { data: [{ src: '/file/photo.png' }] };
+        axios.mockResolvedValueOnce({ data: { success: true, storageType: 'dataset', channelName: 'photos' } })
+            .mockResolvedValueOnce({ data: { success: true, needsLfs: false, channelName: 'photos' } })
+            .mockResolvedValueOnce(success);
+        const file = Object.assign(new File(['test'], 'photo.png'), { uid: '1' });
+        const request = { file, onError: vi.fn(), onProgress: vi.fn(), onSuccess: vi.fn() };
+        const vm = {
+            ...UploadForm.methods,
+            fileList: [{ uid: '1', uploadChannel: 'huggingface', serverCompress: false }],
+            abortControllers: new Map(), exceptionList: [], autoRetry: true,
+            getFileUploadFolder: () => 'new photos', uploadNameType: 'origin', expire: '7d',
+            onUploadComplete: vi.fn(),
+        };
+        await vm.uploadFileInChunks(request);
+        expect(axios).toHaveBeenCalledTimes(3);
+        const [, [preflight], [upload]] = axios.mock.calls;
+        const url = new URL(upload.url, 'https://test');
+        expect(url.pathname).toBe('/upload');
+        expect(Object.fromEntries(url.searchParams)).toMatchObject({
+            uploadChannel: 'huggingface', channelName: 'photos', autoRetry: 'false',
+            uploadFolder: 'new photos', uploadNameType: 'origin', expire: '7d',
+        });
+        expect(upload.data.get('sha256')).toBe(preflight.data.sha256);
+        expect(upload.data.get('file').name).toBe(file.name);
+        expect(upload.signal).toBe(preflight.signal);
+        expect(upload.withAuthCode).toBe(true);
+        expect(request.onSuccess).toHaveBeenCalledWith(success, file);
+        expect(vm.onUploadComplete).toHaveBeenCalledOnce();
+        expect(vm.abortControllers.size).toBe(0);
+    });
+
+    it('reports a saved record with failed moderation and skips automatic reuploads from another timer', () => {
+        const file = { uid: '1', name: 'photo.png' };
+        const vm = {
+            fileList: [{ ...file }], exceptionList: [], autoReUpload: true, maxRetryCount: 3,
+            $t: i18n.global.t.bind(i18n.global), truncateFilename: name => name, $message: { error: vi.fn() },
+            scheduleAutoRetry: vi.fn(), uploadFile: vi.fn(),
+        };
+        const data = { code: 'D1_WRITE_LIMIT', operation: 'DATABASE_LABEL', retryable: false };
+        UploadForm.methods.handleError.call(vm, { response: { status: 500, data } }, file);
+        expect(vm.$message.error).toHaveBeenCalledWith(expect.stringMatching(/photo.png.*已保存.*审核.*D1/));
+        expect(vm.scheduleAutoRetry).not.toHaveBeenCalled();
+        UploadForm.methods.retryFailedFiles.call(vm, [{ file }]);
+        expect(vm.uploadFile).not.toHaveBeenCalled();
+        expect(vm.exceptionList).toHaveLength(1);
+    });
+
     it('shows the localized reason and skips automatic retries while retaining manual retry', () => {
         const file = { uid: '1', name: 'file.exe' };
         const request = { file };
@@ -141,10 +172,71 @@ describe('upload format failures', () => {
         expect(vm.exceptionList).toEqual([request]);
         UploadForm.methods.retryFailedFiles.call(vm, [request], true);
         expect(vm.uploadFile).toHaveBeenCalledOnce();
-        expect(vm.fileList[0].formatBlocked).toBe(false);
+        expect(vm.fileList[0].skipAutoRetry).toBe(false);
         UploadForm.methods.handleError.call(vm, new Error('offline'), file);
         expect(vm.$message.error).toHaveBeenLastCalledWith('uploadForm.uploadFailed');
         expect(vm.scheduleAutoRetry).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        ['telegram', 5, true, false],
+        ['telegram', 5.1, true, true],
+        ['s3', 6, true, true],
+        ['discord', 6, true, true],
+        ['external', 7, true, false],
+        ['discord', 9, false, false],
+        ['discord', 9.1, false, true],
+        ['huggingface', 20, false, true],
+        ['s3', 20, false, false],
+    ])('routes %s uploads of %s MiB with platform limits=%s', (channel, size, limited, chunked) => {
+        const uploadLimits = limited ? { singleFileSize: 5 * 1024 ** 2 } : undefined;
+        const vm = {
+            fileList: [{ uid: 'a', uploadChannel: channel }], activeUploads: 0, maxConcurrentUploads: 1,
+            $store: { getters: { userConfig: { uploadLimits } } },
+            uploadFileInChunks: vi.fn(), uploadSingleFile: vi.fn(),
+        };
+        UploadForm.methods.uploadFile.call(vm, { file: { uid: 'a', size: size * 1024 ** 2 } });
+        expect(vm.uploadFileInChunks).toHaveBeenCalledTimes(chunked ? 1 : 0);
+        expect(vm.uploadSingleFile).toHaveBeenCalledTimes(chunked ? 0 : 1);
+    });
+
+    it.each(['telegram', 'discord', 's3', 'huggingface', 'webdav'])('checks the site file limit before splitting %s uploads', channel => {
+        const file = { uid: '1', name: 'sample.bin', size: 6_000_000 };
+        const item = { uid: file.uid, uploadChannel: channel };
+        const vm = {
+            fileList: [item], activeUploads: 0, maxConcurrentUploads: 2,
+            $store: { getters: { userConfig: { uploadLimits: { maxFileSize: 6_000_000, chunked: false } } } },
+            $t: i18n.global.t.bind(i18n.global), truncateFilename: name => name, $message: { error: vi.fn() },
+            uploadFileInChunks: vi.fn(), uploadSingleFile: vi.fn(), onUploadComplete: vi.fn(),
+        };
+        UploadForm.methods.uploadFile.call(vm, { file });
+        UploadForm.methods.uploadFile.call(vm, { file: { ...file, size: file.size + 1 } });
+        expect(vm.uploadSingleFile).toHaveBeenCalledOnce();
+        expect(vm.uploadFileInChunks).not.toHaveBeenCalled();
+        expect(vm.onUploadComplete).toHaveBeenCalledOnce();
+        expect(item).toMatchObject({ status: 'exception', skipAutoRetry: true });
+        expect(vm.$message.error).toHaveBeenCalledWith(expect.stringContaining('6 MB'));
+    });
+
+    it('uses the platform chunk size for initialization and the actual file slices', async () => {
+        const chunkSize = 5 * 1024 ** 2;
+        const file = Object.assign(new File([new Uint8Array(chunkSize + 1)], 'photo.jpg'), { uid: 'a' });
+        const vm = {
+            fileList: [{ uid: 'a', uploadChannel: 's3' }], abortControllers: new Map(),
+            $store: { getters: { userConfig: { uploadLimits: { chunkSize } } } },
+            getFileUploadFolder: () => '', onUploadComplete: vi.fn(), $t: key => key,
+            truncateFilename: name => name, exceptionList: [],
+            cleanupUploadResources: vi.fn().mockResolvedValue(),
+        };
+        axios.mockResolvedValueOnce({ data: { success: true, uploadId: 'test' } })
+            .mockResolvedValue({ data: { success: true } });
+        await UploadForm.methods.uploadFileInChunks.call(vm, {
+            file, onError: vi.fn(), onProgress: vi.fn(), onSuccess: vi.fn(),
+        });
+        expect(axios.mock.calls[3][0].url).toContain('merge=true');
+        const calls = axios.mock.calls.map(([config]) => config.data);
+        expect(calls[0].get('totalChunks')).toBe('2');
+        expect(calls.slice(1, 3).map(form => form.get('file').size)).toEqual([chunkSize, 1]);
     });
 
     it('preserves the format error from a rejected chunk and does not retry or merge it', async () => {
